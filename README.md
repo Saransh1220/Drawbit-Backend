@@ -1,0 +1,60 @@
+# Drawbit Backend
+
+Clean modular monolith backend for **Drawbit** (formerly FluxDraw), written in Go, utilizing PostgreSQL, Redis, WebSockets, and Server-Sent Events (SSE) for progressive AI diagram generation.
+
+## Architectural Highlights
+
+- **Pattern**: Modular Monolith following Domain-Driven Design (DDD) principles.
+- **Database**: PostgreSQL with `golang-migrate` SQL migrations.
+- **Cache & Real-time PubSub**: Redis for session tracking, rate limiting, and multi-node WebSocket room broadcasting.
+- **Real-time Engine**: WebSockets (`/ws/canvas/:id`) replacing Firestore 50ms polling for live cursors, live element drafting, and presence.
+- **AI Streaming**: Server-Sent Events (`/api/v1/ai/stream`) with progressive line-by-line diagram parsing so nodes and edges render on the canvas incrementally.
+- **Encryption**: AES-256-GCM server-side encryption at rest for canvas payloads.
+
+## Project Structure
+
+```
+drawbit-backend/
+├── cmd/
+│   ├── server/                  # HTTP, WebSocket & SSE server entrypoint
+│   └── migrate/                 # Database migration CLI tool
+├── internal/
+│   ├── gateway/                 # Routing, server lifecycle & global middlewares
+│   │   └── middleware/          # Auth, CORS, Rate Limiting, Logging, Recovery
+│   ├── modules/                 # Domain-Driven Modules
+│   │   ├── auth/                # Google OAuth2, Guest sessions, JWTs
+│   │   ├── canvas/              # Drawings, versions, notes, AES-256-GCM at rest
+│   │   ├── workspace/           # Workspaces, folders, members, invites, activity
+│   │   ├── collaboration/       # WebSockets room hub & Redis Pub/Sub presence/cursors
+│   │   ├── billing/             # Dodo Payments checkout, portal, HMAC-SHA256 webhooks
+│   │   ├── feedback/            # Feedback reports & S3 presigned uploads
+│   │   └── ai/                  # Gemini streaming client & progressive Mermaid chunker
+│   └── shared/                  # Config, PostgreSQL, Redis, S3/MinIO, AES-256-GCM crypto
+├── pkg/                         # Reusable packages (response envelopes, SSE writer, errors)
+├── db/migrations/               # Up and Down SQL migration files
+├── docker-compose.yml           # PostgreSQL, Redis, MinIO for local development
+├── Makefile
+└── README.md
+```
+
+## Quick Start
+
+### 1. Start Supporting Services
+```bash
+make docker-up
+```
+
+### 2. Copy Environment Config
+```bash
+cp .env.example .env
+```
+
+### 3. Run Migrations
+```bash
+make migrate-up
+```
+
+### 4. Run Server
+```bash
+make run
+```

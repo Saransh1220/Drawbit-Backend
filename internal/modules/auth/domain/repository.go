@@ -1,0 +1,22 @@
+package domain
+
+import (
+	"context"
+)
+
+// UserRepository defines the persistence contract for User entities.
+type UserRepository interface {
+	FindByID(ctx context.Context, id string) (*User, error)
+	FindByEmail(ctx context.Context, email string) (*User, error)
+	Create(ctx context.Context, user *User) error
+	Update(ctx context.Context, user *User) error
+	UpsertByEmail(ctx context.Context, user *User) error
+}
+
+// RefreshTokenRepository defines the persistence contract for RefreshToken entities.
+type RefreshTokenRepository interface {
+	Create(ctx context.Context, token *RefreshToken) error
+	FindByTokenHash(ctx context.Context, tokenHash string) (*RefreshToken, error)
+	Revoke(ctx context.Context, id string) error
+	RevokeAllForUser(ctx context.Context, userID string) error
+}

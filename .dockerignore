@@ -1,0 +1,47 @@
+# Version control
+.git
+.gitignore
+
+# Documentation and trackers
+*.md
+docs/
+
+# Environment files & secrets (injected via container runtime / env_file)
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# Local compiled binaries and builds
+bin/
+dist/
+*.exe
+*.test
+*.out
+coverage.*
+
+# Go workspace
+go.work
+go.work.sum
+
+# IDE & Editor files
+.idea/
+.vscode/
+*.swp
+*~
+
+# OS files
+.DS_Store
+Thumbs.db
+
+# Docker files (not needed inside the build context)
+docker-compose*.yml
+.dockerignore
+
+# Database local storage / volumes
+postgres_data/
+redis_data/
+data/
+logs/
+tmp/

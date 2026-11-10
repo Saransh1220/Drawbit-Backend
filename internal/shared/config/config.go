@@ -1,0 +1,190 @@
+package config
+
+import (
+	"os"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/joho/godotenv"
+)
+
+// Config represents the application's central configuration structure.
+type Config struct {
+	Server   ServerConfig
+	Database DatabaseConfig
+	Redis    RedisConfig
+	Auth     AuthConfig
+	Storage  StorageConfig
+	Crypto   CryptoConfig
+	Billing  BillingConfig
+	AI       AIConfig
+	CORS     CORSConfig
+}
+
+type ServerConfig struct {
+	Port   string
+	Host   string
+	Env    string // "development", "staging", "production"
+	AppURL string // Frontend origin URL for CORS and redirects
+}
+
+type DatabaseConfig struct {
+	URL             string
+	MaxConns        int32
+	MinConns        int32
+	MaxConnIdleTime time.Duration
+}
+
+type RedisConfig struct {
+	URL string
+}
+
+type AuthConfig struct {
+	JWTSecret       string
+	JWTIssuer       string
+	AccessTokenTTL  time.Duration
+	RefreshTokenTTL time.Duration
+	GoogleClientID  string
+}
+
+// StorageConfig holds credentials for Cloudflare R2 (S3-compatible API).
+type StorageConfig struct {
+	Endpoint        string
+	Region          string
+	Bucket          string
+	AccessKeyID     string
+	SecretAccessKey string
+	PublicURL       string
+}
+
+// CryptoConfig holds the 32-byte secret key for AES-256-GCM encryption at rest.
+type CryptoConfig struct {
+	AtRestKeyBase64 string
+}
+
+// BillingConfig holds configuration for Dodo Payments.
+type BillingConfig struct {
+	APIKey        string
+	WebhookSecret string
+	PlusProductID string
+	Environment   string // "test_mode" or "live_mode"
+}
+
+// AIConfig holds settings for Google Gemini.
+type AIConfig struct {
+	APIKey string
+	Model  string
+}
+
+type CORSConfig struct {
+	AllowedOrigins []string
+}
+
+// Load reads .env if present and constructs the application Config.
+func Load() (*Config, error) {
+	// Silently ignore if .env does not exist (e.g. in container/production environments).
+	_ = godotenv.Load()
+
+	cfg := &Config{
+		Server: ServerConfig{
+			Port:   getEnv("PORT", "8080"),
+			Host:   getEnv("HOST", "0.0.0.0"),
+			Env:    getEnv("ENV", "development"),
+			AppURL: getEnv("APP_URL", "http://localhost:3001"),
+		},
+		Database: DatabaseConfig{
+			URL:             getEnv("DATABASE_URL", "postgres://postgres:postgres@localhost:5433/drawbit?sslmode=disable"),
+			MaxConns:        int32(getEnvAsInt("DB_MAX_CONNS", 25)),
+			MinConns:        int32(getEnvAsInt("DB_MIN_CONNS", 5)),
+			MaxConnIdleTime: getEnvAsDuration("DB_MAX_CONN_IDLE_TIME", 15*time.Minute),
+		},
+		Redis: RedisConfig{
+			URL: getEnv("REDIS_URL", "redis://localhost:6379/0"),
+		},
+		Auth: AuthConfig{
+			JWTSecret:       getEnv("JWT_SECRET", "dev-jwt-secret-drawbit-super-secure-change-in-prod"),
+			JWTIssuer:       getEnv("JWT_ISSUER", "drawbit-backend"),
+			AccessTokenTTL:  getEnvAsDuration("ACCESS_TOKEN_TTL", 15*time.Minute),
+			RefreshTokenTTL: getEnvAsDuration("REFRESH_TOKEN_TTL", 30*24*time.Hour),
+			GoogleClientID:  getEnv("GOOGLE_CLIENT_ID", ""),
+		},
+		Storage: StorageConfig{
+			Endpoint:        getEnv("R2_ENDPOINT", ""),
+			Region:          getEnv("R2_REGION", "auto"),
+			Bucket:          getEnv("R2_BUCKET", "drawbit-storage"),
+			AccessKeyID:     getEnv("R2_ACCESS_KEY_ID", ""),
+			SecretAccessKey: getEnv("R2_SECRET_ACCESS_KEY", ""),
+			PublicURL:       getEnv("R2_PUBLIC_URL", ""),
+		},
+		Crypto: CryptoConfig{
+			AtRestKeyBase64: getEnv("DRAWBIT_AT_REST_KEY_B64", ""),
+		},
+		Billing: BillingConfig{
+			APIKey:        getEnv("DODO_PAYMENTS_API_KEY", ""),
+			WebhookSecret: getEnv("DODO_PAYMENTS_WEBHOOK_KEY", ""),
+			PlusProductID: getEnv("DODO_PLUS_PRODUCT_ID", ""),
+			Environment:   getEnv("DODO_PAYMENTS_ENVIRONMENT", "test_mode"),
+		},
+		AI: AIConfig{
+			APIKey: getEnv("GEMINI_API_KEY", ""),
+			Model:  getEnv("GEMINI_MODEL", "gemini-2.5-flash"),
+		},
+		CORS: CORSConfig{
+			AllowedOrigins: getEnvAsSlice("CORS_ALLOWED_ORIGINS", []string{"http://localhost:3000", "http://localhost:3001"}, ","),
+		},
+	}
+
+	return cfg, nil
+}
+
+// getEnv retrieves an environment variable or returns a default fallback.
+func getEnv(key, fallback string) string {
+	if val := os.Getenv(key); val != "" {
+		return val
+	}
+	return fallback
+}
+
+// getEnvAsInt retrieves an environment variable as an integer or returns a default fallback.
+func getEnvAsInt(key string, fallback int) int {
+	valStr := os.Getenv(key)
+	if valStr == "" {
+		return fallback
+	}
+	val, err := strconv.Atoi(valStr)
+	if err != nil {
+		return fallback
+	}
+	return val
+}
+
+// getEnvAsDuration retrieves an environment variable as a time.Duration or returns a default fallback.
+func getEnvAsDuration(key string, fallback time.Duration) time.Duration {
+	valStr := os.Getenv(key)
+	if valStr == "" {
+		return fallback
+	}
+	d, err := time.ParseDuration(valStr)
+	if err != nil {
+		return fallback
+	}
+	return d
+}
+
+// getEnvAsSlice retrieves a comma-separated environment variable and splits it into a slice.
+func getEnvAsSlice(key string, fallback []string, sep string) []string {
+	valStr := os.Getenv(key)
+	if valStr == "" {
+		return fallback
+	}
+	parts := strings.Split(valStr, sep)
+	var result []string
+	for _, p := range parts {
+		trimmed := strings.TrimSpace(p)
+		if trimmed != "" {
+			result = append(result, trimmed)
+		}
+	}
+	return result
+}

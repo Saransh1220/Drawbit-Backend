@@ -1,0 +1,14 @@
+﻿-- Down migration
+DROP TABLE IF EXISTS dodo_webhook_events CASCADE;
+DROP TABLE IF EXISTS feedback_submissions CASCADE;
+DROP TABLE IF EXISTS drawing_notes CASCADE;
+DROP TABLE IF EXISTS drawing_versions CASCADE;
+DROP TABLE IF EXISTS drawings CASCADE;
+DROP TABLE IF EXISTS workspace_activities CASCADE;
+DROP TABLE IF EXISTS folders CASCADE;
+DROP TABLE IF EXISTS workspace_invites CASCADE;
+DROP TABLE IF EXISTS workspace_members CASCADE;
+DROP TABLE IF EXISTS workspaces CASCADE;
+DROP TABLE IF EXISTS auth_refresh_tokens CASCADE;
+DROP TABLE IF EXISTS users CASCADE;
+

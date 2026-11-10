@@ -1,0 +1,209 @@
+package infrastructure
+
+import (
+	"context"
+	"errors"
+	"fmt"
+
+	"github.com/drawbit/backend/internal/modules/auth/domain"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+)
+
+// PostgresUserRepository implements domain.UserRepository using PostgreSQL with pgxpool.
+type PostgresUserRepository struct {
+	pool *pgxpool.Pool
+}
+
+func NewPostgresUserRepository(pool *pgxpool.Pool) *PostgresUserRepository {
+	return &PostgresUserRepository{pool: pool}
+}
+
+const userColumns = `
+	id, email, display_name, password_hash, avatar_url, is_anonymous, is_admin, 
+	subscription_tier, subscription_status, dodo_customer_id, dodo_subscription_id, 
+	dodo_product_id, dodo_checkout_session_id, cancel_at_period_end, current_period_end, 
+	ai_credits_remaining, ai_credits_limit, ai_credits_reset_month, ai_credits_updated_at, 
+	ai_last_used_at, created_at, updated_at
+`
+
+func (r *PostgresUserRepository) scanUser(row pgx.Row) (*domain.User, error) {
+	var u domain.User
+	err := row.Scan(
+		&u.ID, &u.Email, &u.DisplayName, &u.PasswordHash, &u.AvatarURL, &u.IsAnonymous, &u.IsAdmin,
+		&u.SubscriptionTier, &u.SubscriptionStatus, &u.DodoCustomerID, &u.DodoSubscriptionID,
+		&u.DodoProductID, &u.DodoCheckoutSessionID, &u.CancelAtPeriodEnd, &u.CurrentPeriodEnd,
+		&u.AICreditsRemaining, &u.AICreditsLimit, &u.AICreditsResetMonth, &u.AICreditsUpdatedAt,
+		&u.AILastUsedAt, &u.CreatedAt, &u.UpdatedAt,
+	)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, nil
+		}
+		return nil, fmt.Errorf("scan user error: %w", err)
+	}
+	return &u, nil
+}
+
+func (r *PostgresUserRepository) FindByID(ctx context.Context, id string) (*domain.User, error) {
+	query := fmt.Sprintf(`SELECT %s FROM users WHERE id = $1`, userColumns)
+	row := r.pool.QueryRow(ctx, query, id)
+	return r.scanUser(row)
+}
+
+func (r *PostgresUserRepository) FindByEmail(ctx context.Context, email string) (*domain.User, error) {
+	query := fmt.Sprintf(`SELECT %s FROM users WHERE email = $1`, userColumns)
+	row := r.pool.QueryRow(ctx, query, email)
+	return r.scanUser(row)
+}
+
+func (r *PostgresUserRepository) Create(ctx context.Context, u *domain.User) error {
+	query := `
+		INSERT INTO users (
+			id, email, display_name, password_hash, avatar_url, is_anonymous, is_admin,
+			subscription_tier, subscription_status, dodo_customer_id, dodo_subscription_id,
+			dodo_product_id, dodo_checkout_session_id, cancel_at_period_end, current_period_end,
+			ai_credits_remaining, ai_credits_limit, ai_credits_reset_month, ai_credits_updated_at,
+			ai_last_used_at, created_at, updated_at
+		) VALUES (
+			$1, $2, $3, $4, $5, $6, $7,
+			$8, $9, $10, $11,
+			$12, $13, $14, $15,
+			$16, $17, $18, $19,
+			$20, $21, $22
+		)
+	`
+	_, err := r.pool.Exec(ctx, query,
+		u.ID, u.Email, u.DisplayName, u.PasswordHash, u.AvatarURL, u.IsAnonymous, u.IsAdmin,
+		u.SubscriptionTier, u.SubscriptionStatus, u.DodoCustomerID, u.DodoSubscriptionID,
+		u.DodoProductID, u.DodoCheckoutSessionID, u.CancelAtPeriodEnd, u.CurrentPeriodEnd,
+		u.AICreditsRemaining, u.AICreditsLimit, u.AICreditsResetMonth, u.AICreditsUpdatedAt,
+		u.AILastUsedAt, u.CreatedAt, u.UpdatedAt,
+	)
+	if err != nil {
+		return fmt.Errorf("create user query failed: %w", err)
+	}
+	return nil
+}
+
+func (r *PostgresUserRepository) Update(ctx context.Context, u *domain.User) error {
+	query := `
+		UPDATE users SET
+			email = $2,
+			display_name = $3,
+			password_hash = $4,
+			avatar_url = $5,
+			is_anonymous = $6,
+			is_admin = $7,
+			subscription_tier = $8,
+			subscription_status = $9,
+			dodo_customer_id = $10,
+			dodo_subscription_id = $11,
+			dodo_product_id = $12,
+			dodo_checkout_session_id = $13,
+			cancel_at_period_end = $14,
+			current_period_end = $15,
+			ai_credits_remaining = $16,
+			ai_credits_limit = $17,
+			ai_credits_reset_month = $18,
+			ai_credits_updated_at = $19,
+			ai_last_used_at = $20,
+			updated_at = $21
+		WHERE id = $1
+	`
+	_, err := r.pool.Exec(ctx, query,
+		u.ID, u.Email, u.DisplayName, u.PasswordHash, u.AvatarURL, u.IsAnonymous, u.IsAdmin,
+		u.SubscriptionTier, u.SubscriptionStatus, u.DodoCustomerID, u.DodoSubscriptionID,
+		u.DodoProductID, u.DodoCheckoutSessionID, u.CancelAtPeriodEnd, u.CurrentPeriodEnd,
+		u.AICreditsRemaining, u.AICreditsLimit, u.AICreditsResetMonth, u.AICreditsUpdatedAt,
+		u.AILastUsedAt, u.UpdatedAt,
+	)
+	if err != nil {
+		return fmt.Errorf("update user query failed: %w", err)
+	}
+	return nil
+}
+
+func (r *PostgresUserRepository) UpsertByEmail(ctx context.Context, u *domain.User) error {
+	query := `
+		INSERT INTO users (
+			id, email, display_name, avatar_url, is_anonymous, is_admin,
+			subscription_tier, subscription_status, created_at, updated_at
+		) VALUES (
+			$1, $2, $3, $4, $5, $6, $7, $8, $9, $10
+		)
+		ON CONFLICT (email) DO UPDATE SET
+			display_name = EXCLUDED.display_name,
+			avatar_url = EXCLUDED.avatar_url,
+			is_anonymous = FALSE,
+			updated_at = EXCLUDED.updated_at
+	`
+	_, err := r.pool.Exec(ctx, query,
+		u.ID, u.Email, u.DisplayName, u.AvatarURL, u.IsAnonymous, u.IsAdmin,
+		u.SubscriptionTier, u.SubscriptionStatus, u.CreatedAt, u.UpdatedAt,
+	)
+	if err != nil {
+		return fmt.Errorf("upsert user query failed: %w", err)
+	}
+	return nil
+}
+
+// PostgresRefreshTokenRepository implements domain.RefreshTokenRepository using pgxpool.
+type PostgresRefreshTokenRepository struct {
+	pool *pgxpool.Pool
+}
+
+func NewPostgresRefreshTokenRepository(pool *pgxpool.Pool) *PostgresRefreshTokenRepository {
+	return &PostgresRefreshTokenRepository{pool: pool}
+}
+
+func (r *PostgresRefreshTokenRepository) Create(ctx context.Context, token *domain.RefreshToken) error {
+	query := `
+		INSERT INTO auth_refresh_tokens (id, user_id, token_hash, expires_at, revoked, created_at)
+		VALUES ($1, $2, $3, $4, $5, $6)
+	`
+	_, err := r.pool.Exec(ctx, query,
+		token.ID, token.UserID, token.TokenHash, token.ExpiresAt, token.Revoked, token.CreatedAt,
+	)
+	if err != nil {
+		return fmt.Errorf("create refresh token error: %w", err)
+	}
+	return nil
+}
+
+func (r *PostgresRefreshTokenRepository) FindByTokenHash(ctx context.Context, tokenHash string) (*domain.RefreshToken, error) {
+	query := `
+		SELECT id, user_id, token_hash, expires_at, revoked, created_at
+		FROM auth_refresh_tokens
+		WHERE token_hash = $1
+	`
+	row := r.pool.QueryRow(ctx, query, tokenHash)
+
+	var t domain.RefreshToken
+	err := row.Scan(&t.ID, &t.UserID, &t.TokenHash, &t.ExpiresAt, &t.Revoked, &t.CreatedAt)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, nil
+		}
+		return nil, fmt.Errorf("find refresh token error: %w", err)
+	}
+	return &t, nil
+}
+
+func (r *PostgresRefreshTokenRepository) Revoke(ctx context.Context, id string) error {
+	query := `UPDATE auth_refresh_tokens SET revoked = TRUE WHERE id = $1`
+	_, err := r.pool.Exec(ctx, query, id)
+	if err != nil {
+		return fmt.Errorf("revoke refresh token error: %w", err)
+	}
+	return nil
+}
+
+func (r *PostgresRefreshTokenRepository) RevokeAllForUser(ctx context.Context, userID string) error {
+	query := `UPDATE auth_refresh_tokens SET revoked = TRUE WHERE user_id = $1`
+	_, err := r.pool.Exec(ctx, query, userID)
+	if err != nil {
+		return fmt.Errorf("revoke all refresh tokens error: %w", err)
+	}
+	return nil
+}

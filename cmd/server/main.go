@@ -1,0 +1,71 @@
+package main
+
+import (
+	"context"
+	"log/slog"
+	"os"
+
+	"github.com/drawbit/backend/internal/gateway"
+	"github.com/drawbit/backend/internal/modules/auth"
+	"github.com/drawbit/backend/internal/shared/config"
+	"github.com/drawbit/backend/internal/shared/database"
+	"github.com/drawbit/backend/internal/shared/redis"
+)
+
+func main() {
+	// 1. Initialize Logger
+	var handler slog.Handler
+	if os.Getenv("ENV") == "production" {
+		handler = slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelInfo})
+	} else {
+		handler = slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelDebug})
+	}
+	logger := slog.New(handler)
+	slog.SetDefault(logger)
+
+	logger.Info("Starting Drawbit Backend Service...")
+
+	// 2. Load Configuration
+	cfg, err := config.Load()
+	if err != nil {
+		logger.Error("Failed to load configuration", "error", err)
+		os.Exit(1)
+	}
+
+	ctx := context.Background()
+
+	// 3. Initialize PostgreSQL Connection Pool
+	dbPool, err := database.NewPool(ctx, cfg.Database, logger)
+	if err != nil {
+		logger.Error("Failed to connect to database", "error", err)
+		os.Exit(1)
+	}
+	defer dbPool.Close()
+
+	// 4. Initialize Redis Client
+	redisClient, err := redis.NewClient(ctx, cfg.Redis, logger)
+	if err != nil {
+		logger.Error("Failed to connect to redis", "error", err)
+		os.Exit(1)
+	}
+	defer redisClient.Close()
+
+	// 5. Initialize Modules (Modular Monolith)
+	authModule := auth.NewModule(dbPool, cfg, logger)
+
+	// 6. Build HTTP Router
+	router := gateway.NewRouter(gateway.RouterDeps{
+		Config:      cfg,
+		Logger:      logger,
+		DBPool:      dbPool,
+		RedisClient: redisClient,
+		AuthModule:  authModule,
+	})
+
+	// 7. Start HTTP Server
+	server := gateway.NewServer(cfg, router, logger)
+	if err := server.Start(); err != nil {
+		logger.Error("Server terminated unexpectedly", "error", err)
+		os.Exit(1)
+	}
+}
