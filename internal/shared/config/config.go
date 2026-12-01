@@ -1,6 +1,7 @@
 package config
 
 import (
+	"fmt"
 	"os"
 	"strconv"
 	"strings"
@@ -107,7 +108,7 @@ func Load() (*Config, error) {
 			JWTIssuer:       getEnv("JWT_ISSUER", "drawbit-backend"),
 			AccessTokenTTL:  getEnvAsDuration("ACCESS_TOKEN_TTL", 15*time.Minute),
 			RefreshTokenTTL: getEnvAsDuration("REFRESH_TOKEN_TTL", 30*24*time.Hour),
-			GoogleClientID:  getEnv("GOOGLE_CLIENT_ID", ""),
+			GoogleClientID:  strings.TrimSpace(getEnv("GOOGLE_CLIENT_ID", "")),
 		},
 		Storage: StorageConfig{
 			Endpoint:        getEnv("R2_ENDPOINT", ""),
@@ -133,6 +134,10 @@ func Load() (*Config, error) {
 		CORS: CORSConfig{
 			AllowedOrigins: getEnvAsSlice("CORS_ALLOWED_ORIGINS", []string{"http://localhost:3000", "http://localhost:3001"}, ","),
 		},
+	}
+
+	if cfg.Server.Env == "production" && cfg.Auth.GoogleClientID == "" {
+		return nil, fmt.Errorf("GOOGLE_CLIENT_ID is required in production")
 	}
 
 	return cfg, nil

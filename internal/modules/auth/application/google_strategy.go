@@ -2,43 +2,34 @@ package application
 
 import (
 	"context"
-	"encoding/json"
-	"fmt"
 	"net/http"
+	"strings"
 	"time"
 
+	"github.com/coreos/go-oidc/v3/oidc"
 	"github.com/drawbit/backend/internal/modules/auth/domain"
 	appErrors "github.com/drawbit/backend/pkg/errors"
 	"github.com/google/uuid"
 )
 
-// GoogleTokenInfo represents the payload returned by Google's tokeninfo API.
-type GoogleTokenInfo struct {
-	Sub           string `json:"sub"`
-	Email         string `json:"email"`
-	EmailVerified string `json:"email_verified"`
-	Name          string `json:"name"`
-	Picture       string `json:"picture"`
-	Audience      string `json:"aud"`
-	Error         string `json:"error_description"`
+type googleUserRepository interface {
+	FindOrCreateGoogleUser(ctx context.Context, user *domain.User, subject string, allowLegacyMatch bool) (*domain.User, error)
 }
 
-// GoogleAuthStrategy implements AuthStrategy for Google OAuth2 ID tokens.
+// GoogleAuthStrategy verifies Google ID tokens and resolves the corresponding Drawbit account.
 type GoogleAuthStrategy struct {
-	userRepo       domain.UserRepository
-	googleClientID string
-	httpClient     *http.Client
+	userRepo googleUserRepository
+	verifier *oidc.IDTokenVerifier
 }
 
-// NewGoogleAuthStrategy creates a new GoogleAuthStrategy instance.
-func NewGoogleAuthStrategy(userRepo domain.UserRepository, googleClientID string) *GoogleAuthStrategy {
-	return &GoogleAuthStrategy{
-		userRepo:       userRepo,
-		googleClientID: googleClientID,
-		httpClient: &http.Client{
-			Timeout: 10 * time.Second,
-		},
+func NewGoogleAuthStrategy(userRepo googleUserRepository, googleClientID string) *GoogleAuthStrategy {
+	strategy := &GoogleAuthStrategy{userRepo: userRepo}
+	if googleClientID = strings.TrimSpace(googleClientID); googleClientID != "" {
+		ctx := oidc.ClientContext(context.Background(), &http.Client{Timeout: 10 * time.Second})
+		keys := oidc.NewRemoteKeySet(ctx, "https://www.googleapis.com/oauth2/v3/certs")
+		strategy.verifier = oidc.NewVerifier("https://accounts.google.com", keys, &oidc.Config{ClientID: googleClientID})
 	}
+	return strategy
 }
 
 func (s *GoogleAuthStrategy) Provider() string {
@@ -46,81 +37,54 @@ func (s *GoogleAuthStrategy) Provider() string {
 }
 
 func (s *GoogleAuthStrategy) Authenticate(ctx context.Context, payload AuthPayload) (*domain.User, error) {
+	if s.verifier == nil {
+		return nil, appErrors.NewForbidden("Google sign-in is unavailable. Sign in with email or continue as a guest.")
+	}
 	if payload.IDToken == "" {
 		return nil, appErrors.NewBadRequest("google id_token is required")
 	}
 
-	// Verify token with Google's tokeninfo API
-	reqURL := fmt.Sprintf("https://oauth2.googleapis.com/tokeninfo?id_token=%s", payload.IDToken)
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, reqURL, nil)
+	verifiedToken, err := s.verifier.Verify(ctx, payload.IDToken)
 	if err != nil {
-		return nil, appErrors.NewInternal("failed to create google verification request", err)
+		return nil, appErrors.NewUnauthorized("Google sign-in could not be verified. Please try again.")
 	}
 
-	resp, err := s.httpClient.Do(req)
-	if err != nil {
-		return nil, appErrors.NewInternal("failed to reach google token verification service", err)
+	var claims struct {
+		Email         string  `json:"email"`
+		EmailVerified bool    `json:"email_verified"`
+		HostedDomain  string  `json:"hd"`
+		Name          *string `json:"name"`
+		Picture       *string `json:"picture"`
 	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode != http.StatusOK {
-		return nil, appErrors.NewUnauthorized("invalid or expired google id_token")
-	}
-
-	var tokenInfo GoogleTokenInfo
-	if err := json.NewDecoder(resp.Body).Decode(&tokenInfo); err != nil {
-		return nil, appErrors.NewInternal("failed to parse google token response", err)
+	if err := verifiedToken.Claims(&claims); err != nil {
+		return nil, appErrors.NewUnauthorized("Google sign-in could not be verified. Please try again.")
 	}
 
-	if tokenInfo.Email == "" || tokenInfo.EmailVerified != "true" {
-		return nil, appErrors.NewUnauthorized("google account email is missing or unverified")
+	email := strings.ToLower(strings.TrimSpace(claims.Email))
+	if verifiedToken.Subject == "" || email == "" || !claims.EmailVerified {
+		return nil, appErrors.NewUnauthorized("Google sign-in requires a verified email address.")
 	}
 
-	// Verify audience if GoogleClientID is configured
-	if s.googleClientID != "" && tokenInfo.Audience != s.googleClientID {
-		return nil, appErrors.NewUnauthorized("google id_token audience mismatch")
-	}
-
-	// Check if user already exists
-	existingUser, err := s.userRepo.FindByEmail(ctx, tokenInfo.Email)
-	if err != nil {
-		return nil, appErrors.NewInternal("failed to query user by email", err)
-	}
-
+	// Only authoritative Google email claims can recover a legacy account without a bound subject.
+	allowLegacyMatch := strings.HasSuffix(email, "@gmail.com") || claims.HostedDomain != ""
 	now := time.Now()
-
-	if existingUser != nil {
-		// Update profile info
-		existingUser.DisplayName = &tokenInfo.Name
-		existingUser.AvatarURL = &tokenInfo.Picture
-		existingUser.IsAnonymous = false
-		existingUser.UpdatedAt = now
-
-		if err := s.userRepo.Update(ctx, existingUser); err != nil {
-			return nil, appErrors.NewInternal("failed to update user profile", err)
-		}
-		return existingUser, nil
-	}
-
-	// Create new user
-	newUser := &domain.User{
+	user, err := s.userRepo.FindOrCreateGoogleUser(ctx, &domain.User{
 		ID:                 uuid.NewString(),
-		Email:              &tokenInfo.Email,
-		DisplayName:        &tokenInfo.Name,
-		AvatarURL:          &tokenInfo.Picture,
-		IsAnonymous:        false,
-		IsAdmin:            false,
+		Email:              &email,
+		DisplayName:        claims.Name,
+		AvatarURL:          claims.Picture,
 		SubscriptionTier:   domain.TierFree,
 		SubscriptionStatus: domain.StatusInactive,
 		AICreditsRemaining: 10,
 		AICreditsLimit:     10,
 		CreatedAt:          now,
 		UpdatedAt:          now,
+	}, verifiedToken.Subject, allowLegacyMatch)
+	if err != nil {
+		return nil, appErrors.NewInternal("failed to resolve Google account", err)
 	}
-
-	if err := s.userRepo.Create(ctx, newUser); err != nil {
-		return nil, appErrors.NewInternal("failed to create new user record", err)
+	if user == nil {
+		return nil, appErrors.NewConflict("This email belongs to an existing Drawbit account. Use its original sign-in method.")
 	}
-
-	return newUser, nil
+	return user, nil
 }
