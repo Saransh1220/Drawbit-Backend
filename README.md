@@ -49,6 +49,8 @@ make docker-up
 cp .env.example .env
 ```
 
+For Google sign-in, set `GOOGLE_CLIENT_ID` and the frontend's `VITE_GOOGLE_CLIENT_ID` to the same Google OAuth web client ID. Add the frontend origin, including its port for local development, to the web client's authorized JavaScript origins. Production requires the client ID. Apply the database migrations before starting the server.
+
 ### 3. Run Migrations
 ```bash
 make migrate-up

@@ -7,6 +7,7 @@ import (
 
 	"github.com/drawbit/backend/internal/modules/auth/domain"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -146,6 +147,51 @@ func (r *PostgresUserRepository) UpsertByEmail(ctx context.Context, u *domain.Us
 		return fmt.Errorf("upsert user query failed: %w", err)
 	}
 	return nil
+}
+
+// FindOrCreateGoogleUser keeps the Google subject stable even if the provider email changes.
+func (r *PostgresUserRepository) FindOrCreateGoogleUser(ctx context.Context, profile *domain.User, subject string, allowLegacyMatch bool) (*domain.User, error) {
+	findBySubject := func() (*domain.User, error) {
+		query := fmt.Sprintf(`
+			UPDATE users SET
+				avatar_url = COALESCE(NULLIF(avatar_url, ''), NULLIF($2, ''), avatar_url),
+				updated_at = CASE WHEN COALESCE(avatar_url, '') = '' AND NULLIF($2, '') IS NOT NULL
+					THEN $3 ELSE updated_at END
+			WHERE google_subject = $1
+			RETURNING %s
+		`, userColumns)
+		return r.scanUser(r.pool.QueryRow(ctx, query, subject, profile.AvatarURL, profile.UpdatedAt))
+	}
+	if user, err := findBySubject(); user != nil || err != nil {
+		return user, err
+	}
+
+	// The guarded conflict update binds only eligible legacy users. Password
+	// accounts and users already bound to a different Google subject are left alone.
+	query := fmt.Sprintf(`
+		INSERT INTO users (
+			id, email, display_name, avatar_url, subscription_tier, subscription_status,
+			ai_credits_remaining, ai_credits_limit, created_at, updated_at, google_subject
+		) VALUES ($1, $2, NULLIF($3, ''), NULLIF($4, ''), $5, $6, $7, $8, $9, $10, $11)
+		ON CONFLICT (email) DO UPDATE SET
+			google_subject = EXCLUDED.google_subject,
+			avatar_url = COALESCE(NULLIF(users.avatar_url, ''), EXCLUDED.avatar_url, users.avatar_url),
+			updated_at = EXCLUDED.updated_at
+		WHERE users.google_subject = EXCLUDED.google_subject
+			OR ($12 AND users.google_subject IS NULL AND users.password_hash IS NULL AND NOT users.is_anonymous)
+		RETURNING %s
+	`, userColumns)
+	user, err := r.scanUser(r.pool.QueryRow(ctx, query,
+		profile.ID, profile.Email, profile.DisplayName, profile.AvatarURL,
+		profile.SubscriptionTier, profile.SubscriptionStatus, profile.AICreditsRemaining,
+		profile.AICreditsLimit, profile.CreatedAt, profile.UpdatedAt, subject, allowLegacyMatch,
+	))
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) && pgErr.Code == "23505" && pgErr.ConstraintName == "users_google_subject_key" {
+		// A concurrent login may have inserted this subject with a different email.
+		return findBySubject()
+	}
+	return user, err
 }
 
 // PostgresRefreshTokenRepository implements domain.RefreshTokenRepository using pgxpool.
