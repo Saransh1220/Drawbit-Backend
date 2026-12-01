@@ -7,6 +7,7 @@ import (
 
 	"github.com/drawbit/backend/internal/gateway"
 	"github.com/drawbit/backend/internal/modules/auth"
+	"github.com/drawbit/backend/internal/modules/billing"
 	"github.com/drawbit/backend/internal/shared/config"
 	"github.com/drawbit/backend/internal/shared/database"
 	"github.com/drawbit/backend/internal/shared/redis"
@@ -55,11 +56,12 @@ func main() {
 
 	// 6. Build HTTP Router
 	router := gateway.NewRouter(gateway.RouterDeps{
-		Config:      cfg,
-		Logger:      logger,
-		DBPool:      dbPool,
-		RedisClient: redisClient,
-		AuthModule:  authModule,
+		Config:         cfg,
+		Logger:         logger,
+		DBPool:         dbPool,
+		RedisClient:    redisClient,
+		AuthModule:     authModule,
+		BillingHandler: billing.NewModule(dbPool, cfg),
 	})
 
 	// 7. Start HTTP Server

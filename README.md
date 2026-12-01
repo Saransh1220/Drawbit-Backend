@@ -60,3 +60,11 @@ make migrate-up
 ```bash
 make run
 ```
+
+## Plus checkout and customer portal
+
+Set `DODO_PAYMENTS_API_KEY` and `DODO_PLUS_PRODUCT_ID` together to enable billing. Use the ID of the Plus recurring product from the same Dodo mode as the API key. Leave both empty for local auth and canvas development without billing.
+
+`DODO_PAYMENTS_ENVIRONMENT` defaults to `test_mode`. Use `live_mode` only with live credentials and an HTTPS frontend origin. `DODO_APP_BASE_URL` optionally overrides `APP_URL` for payment redirects. Set it to the frontend origin, such as `http://localhost:3001` in test mode.
+
+The authenticated POST routes are `/api/v1/billing/checkout`, with optional JSON `{"returnPath":"/path"}`, and `/api/v1/billing/portal`. Checkout records the Dodo session and product IDs. Subscription state changes are handled by the webhook work in DB-2-3.

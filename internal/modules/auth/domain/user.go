@@ -51,6 +51,12 @@ type User struct {
 	UpdatedAt              time.Time          `json:"updatedAt"`
 }
 
+// HasActivePlus reports whether the user's subscription grants Plus access.
+func (u *User) HasActivePlus() bool {
+	return u.SubscriptionTier == TierPlus &&
+		(u.SubscriptionStatus == StatusActive || u.SubscriptionStatus == StatusTrialing)
+}
+
 // RefreshToken represents a persisted session refresh token in the database.
 type RefreshToken struct {
 	ID        string    `json:"id"`

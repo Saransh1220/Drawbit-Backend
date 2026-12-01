@@ -2,6 +2,7 @@ package config
 
 import (
 	"fmt"
+	"net/url"
 	"os"
 	"strconv"
 	"strings"
@@ -72,6 +73,43 @@ type BillingConfig struct {
 	Environment   string // "test_mode" or "live_mode"
 }
 
+const (
+	BillingTestMode = "test_mode"
+	BillingLiveMode = "live_mode"
+)
+
+func (c BillingConfig) Enabled() bool {
+	return c.APIKey != ""
+}
+
+func (c BillingConfig) validate(appURL string) error {
+	if c.Environment != BillingTestMode && c.Environment != BillingLiveMode {
+		return fmt.Errorf("DODO_PAYMENTS_ENVIRONMENT must be test_mode or live_mode")
+	}
+	if (c.APIKey == "") != (c.PlusProductID == "") {
+		return fmt.Errorf("DODO_PAYMENTS_API_KEY and DODO_PLUS_PRODUCT_ID must be set together")
+	}
+	if !c.Enabled() {
+		return nil
+	}
+	if (strings.HasPrefix(c.APIKey, "dodo_test_") && c.Environment != BillingTestMode) ||
+		(strings.HasPrefix(c.APIKey, "dodo_live_") && c.Environment != BillingLiveMode) {
+		return fmt.Errorf("DODO_PAYMENTS_API_KEY does not match DODO_PAYMENTS_ENVIRONMENT")
+	}
+
+	origin, err := url.Parse(appURL)
+	if err != nil || origin.Hostname() == "" || origin.User != nil ||
+		(origin.Scheme != "http" && origin.Scheme != "https") ||
+		(origin.Path != "" && origin.Path != "/") || origin.RawQuery != "" ||
+		origin.ForceQuery || strings.Contains(appURL, "#") {
+		return fmt.Errorf("DODO_APP_BASE_URL or APP_URL must be an HTTP(S) frontend origin")
+	}
+	if c.Environment == BillingLiveMode && origin.Scheme != "https" {
+		return fmt.Errorf("DODO_APP_BASE_URL or APP_URL must use HTTPS in live_mode")
+	}
+	return nil
+}
+
 // AIConfig holds settings for Google Gemini.
 type AIConfig struct {
 	APIKey string
@@ -92,7 +130,7 @@ func Load() (*Config, error) {
 			Port:   getEnv("PORT", "8080"),
 			Host:   getEnv("HOST", "0.0.0.0"),
 			Env:    getEnv("ENV", "development"),
-			AppURL: getEnv("APP_URL", "http://localhost:3001"),
+			AppURL: strings.TrimSpace(getEnv("DODO_APP_BASE_URL", getEnv("APP_URL", "http://localhost:3001"))),
 		},
 		Database: DatabaseConfig{
 			URL:             getEnv("DATABASE_URL", "postgres://postgres:postgres@localhost:5433/drawbit?sslmode=disable"),
@@ -122,10 +160,10 @@ func Load() (*Config, error) {
 			AtRestKeyBase64: getEnv("DRAWBIT_AT_REST_KEY_B64", ""),
 		},
 		Billing: BillingConfig{
-			APIKey:        getEnv("DODO_PAYMENTS_API_KEY", ""),
+			APIKey:        billingEnv("DODO_PAYMENTS_API_KEY", "your-dodo-payments-api-key"),
 			WebhookSecret: getEnv("DODO_PAYMENTS_WEBHOOK_KEY", ""),
-			PlusProductID: getEnv("DODO_PLUS_PRODUCT_ID", ""),
-			Environment:   getEnv("DODO_PAYMENTS_ENVIRONMENT", "test_mode"),
+			PlusProductID: billingEnv("DODO_PLUS_PRODUCT_ID", "p_prod_plus_tier"),
+			Environment:   strings.TrimSpace(getEnv("DODO_PAYMENTS_ENVIRONMENT", BillingTestMode)),
 		},
 		AI: AIConfig{
 			APIKey: getEnv("GEMINI_API_KEY", ""),
@@ -140,7 +178,20 @@ func Load() (*Config, error) {
 		return nil, fmt.Errorf("GOOGLE_CLIENT_ID is required in production")
 	}
 
+	if err := cfg.Billing.validate(cfg.Server.AppURL); err != nil {
+		return nil, err
+	}
+
 	return cfg, nil
+}
+
+// Keep existing development .env files with the old sample values usable.
+func billingEnv(key, sample string) string {
+	value := strings.TrimSpace(os.Getenv(key))
+	if value == sample {
+		return ""
+	}
+	return value
 }
 
 // getEnv retrieves an environment variable or returns a default fallback.
