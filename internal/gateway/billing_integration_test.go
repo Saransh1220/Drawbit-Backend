@@ -11,8 +11,10 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/drawbit/backend/internal/modules/auth"
+	authDomain "github.com/drawbit/backend/internal/modules/auth/domain"
 	"github.com/drawbit/backend/internal/modules/billing/application"
 	"github.com/drawbit/backend/internal/modules/billing/domain"
 	"github.com/drawbit/backend/internal/modules/billing/infrastructure"
@@ -30,6 +32,12 @@ func (simulatedBillingProvider) CreateCheckout(_ context.Context, input domain.C
 
 func (simulatedBillingProvider) CreatePortal(_ context.Context, customerID, _ string) (string, error) {
 	return "https://customer.dodopayments.com/" + customerID, nil
+}
+
+type checkoutReaderFunc func(context.Context, string) (domain.CheckoutResult, error)
+
+func (f checkoutReaderFunc) ReadCheckout(ctx context.Context, id string) (domain.CheckoutResult, error) {
+	return f(ctx, id)
 }
 
 func TestBillingRoutesWithPostgres(t *testing.T) {
@@ -54,9 +62,23 @@ func TestBillingRoutesWithPostgres(t *testing.T) {
 		t.Fatal(err)
 	}
 	service := application.NewService(accounts, simulatedBillingProvider{}, origin, "prod_test_plus")
+	var paid bool
+	var providerCalls int
+	var event domain.SubscriptionEvent
+	reader := checkoutReaderFunc(func(_ context.Context, sessionID string) (domain.CheckoutResult, error) {
+		providerCalls++
+		if sessionID != event.CheckoutID {
+			t.Fatalf("lookup for unexpected checkout %q", sessionID)
+		}
+		if !paid {
+			return domain.CheckoutResult{State: domain.CheckoutPending}, nil
+		}
+		return domain.CheckoutResult{Subscription: &event}, nil
+	})
+	sync := application.NewCheckoutSync(accounts, reader, infrastructure.NewWebhookStore(pool), "prod_test_plus", 10)
 	router := NewRouter(RouterDeps{
 		Config: cfg, Logger: logger, AuthModule: auth.NewModule(pool, cfg, logger),
-		BillingHandler: interfaces.NewHandler(service, nil),
+		BillingHandler: interfaces.NewHandler(service, nil, sync),
 	})
 	post := func(path, token, body string, expected int) *httptest.ResponseRecorder {
 		t.Helper()
@@ -73,6 +95,7 @@ func TestBillingRoutesWithPostgres(t *testing.T) {
 	}
 	post("/billing/checkout", "", "{}", http.StatusUnauthorized)
 	post("/billing/portal", "", "", http.StatusUnauthorized)
+	post("/billing/sync", "", "{}", http.StatusUnauthorized)
 
 	email := "billing-route-" + uuid.NewString() + "@example.test"
 	defer func() {
@@ -91,6 +114,13 @@ func TestBillingRoutesWithPostgres(t *testing.T) {
 		t.Fatalf("missing registration token: %v", err)
 	}
 	token, id := registered.Data.Token, registered.Data.User.ID
+	event = domain.SubscriptionEvent{
+		UserID: id, CheckoutID: "session_" + id, SubscriptionID: "sub_" + id,
+		CustomerID: "cus_" + id, ProductID: "prod_test_plus", Status: authDomain.StatusActive,
+		OccurredAt: time.Now().UTC().Add(-time.Minute),
+	}
+	post("/billing/sync", token, "{}", http.StatusNotFound)
+	post("/billing/sync", token, `{"status":"active"}`, http.StatusBadRequest)
 	post("/billing/checkout", token, `{"returnPath":"//external.test"}`, http.StatusBadRequest)
 	post("/billing/checkout", token, `{"returnPath":"/canvas"}`, http.StatusCreated)
 	user, err := accounts.FindByID(t.Context(), id)
@@ -104,13 +134,43 @@ func TestBillingRoutesWithPostgres(t *testing.T) {
 	}
 
 	post("/billing/portal", token, "", http.StatusNotFound)
-	if _, err := pool.Exec(t.Context(), `UPDATE users SET dodo_customer_id = 'cus_test',
-		subscription_tier = 'Plus', subscription_status = 'active' WHERE id = $1`, id); err != nil {
+	post("/billing/sync", token, `{"checkoutSessionId":"session_other"}`, http.StatusNotFound)
+	if providerCalls != 0 {
+		t.Fatal("unowned checkout reached the provider")
+	}
+	pending := post("/billing/sync", token, "{}", http.StatusOK)
+	if !strings.Contains(pending.Body.String(), `"state":"pending"`) {
+		t.Fatalf("unexpected pending result: %s", pending.Body)
+	}
+	paid = true
+	post("/billing/sync", token, `{"subscriptionId":"sub_other"}`, http.StatusNotFound)
+	active := post("/billing/sync", token, `{"subscriptionId":"`+event.SubscriptionID+`"}`, http.StatusOK)
+	if !strings.Contains(active.Body.String(), `"state":"active"`) {
+		t.Fatalf("unexpected activation result: %s", active.Body)
+	}
+	user, err = accounts.FindByID(t.Context(), id)
+	if err != nil || !user.HasActivePlus() || user.AICreditsRemaining != 10 {
+		t.Fatalf("checkout did not activate Plus with credits: %v", err)
+	}
+	if _, err := pool.Exec(t.Context(), `UPDATE users SET ai_credits_remaining = 4 WHERE id = $1`, id); err != nil {
 		t.Fatal(err)
 	}
+	post("/billing/sync", token, "{}", http.StatusOK)
+	user, err = accounts.FindByID(t.Context(), id)
+	if err != nil || user.AICreditsRemaining != 4 {
+		t.Fatalf("duplicate return changed credits: %v", err)
+	}
 	portal := post("/billing/portal", token, "", http.StatusOK)
-	if !strings.Contains(portal.Body.String(), "https://customer.dodopayments.com/cus_test") {
+	if !strings.Contains(portal.Body.String(), "https://customer.dodopayments.com/"+event.CustomerID) {
 		t.Fatal("customer portal did not use the stored customer ID")
 	}
 	post("/billing/checkout", token, "{}", http.StatusConflict)
+	if _, err := pool.Exec(t.Context(), `UPDATE users SET subscription_tier = 'Free', subscription_status = 'canceled',
+		dodo_last_event_at = NOW() WHERE id = $1`, id); err != nil {
+		t.Fatal(err)
+	}
+	afterCancellation := post("/billing/sync", token, "{}", http.StatusOK)
+	if !strings.Contains(afterCancellation.Body.String(), `"state":"pending"`) {
+		t.Fatal("checkout snapshot overrode a later cancellation")
+	}
 }

@@ -74,10 +74,10 @@ func (d *DodoClient) CreateCheckout(ctx context.Context, checkout domain.Checkou
 		ID  string `json:"session_id"`
 		URL string `json:"checkout_url"`
 	}
-	if err := d.post(ctx, "/checkouts", body, &result); err != nil {
+	if err := d.request(ctx, http.MethodPost, "/checkouts", body, &result); err != nil {
 		return domain.CheckoutSession{}, err
 	}
-	if strings.TrimSpace(result.ID) == "" || !isHostedHTTPSURL(result.URL) {
+	if !domain.ValidProviderID(result.ID, 128) || !isHostedHTTPSURL(result.URL) {
 		return domain.CheckoutSession{}, fmt.Errorf("Dodo returned an incomplete checkout session")
 	}
 	return domain.CheckoutSession{ID: result.ID, URL: result.URL}, nil
@@ -89,7 +89,7 @@ func (d *DodoClient) CreatePortal(ctx context.Context, customerID, returnURL str
 	var result struct {
 		Link string `json:"link"`
 	}
-	if err := d.post(ctx, endpoint, nil, &result); err != nil {
+	if err := d.request(ctx, http.MethodPost, endpoint, nil, &result); err != nil {
 		return "", err
 	}
 	if !isHostedHTTPSURL(result.Link) {
@@ -98,7 +98,7 @@ func (d *DodoClient) CreatePortal(ctx context.Context, customerID, returnURL str
 	return result.Link, nil
 }
 
-func (d *DodoClient) post(ctx context.Context, path string, body, result any) error {
+func (d *DodoClient) request(ctx context.Context, method, path string, body, result any) error {
 	var payload io.Reader
 	if body != nil {
 		encoded, err := json.Marshal(body)
@@ -107,7 +107,7 @@ func (d *DodoClient) post(ctx context.Context, path string, body, result any) er
 		}
 		payload = bytes.NewReader(encoded)
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, d.baseURL+path, payload)
+	req, err := http.NewRequestWithContext(ctx, method, d.baseURL+path, payload)
 	if err != nil {
 		return err
 	}

@@ -95,7 +95,18 @@ func (s *Service) OpenPortal(ctx context.Context, userID string) (string, error)
 }
 
 func (s *Service) account(ctx context.Context, userID string) (*auth.User, error) {
-	user, err := s.accounts.FindByID(ctx, userID)
+	user, err := billingAccount(ctx, s.accounts, userID)
+	if err != nil {
+		return nil, err
+	}
+	if s.provider == nil {
+		return nil, billingUnavailable()
+	}
+	return user, nil
+}
+
+func billingAccount(ctx context.Context, accounts Accounts, userID string) (*auth.User, error) {
+	user, err := accounts.FindByID(ctx, userID)
 	if err != nil {
 		return nil, appErrors.NewInternal("Could not load the billing account.", err)
 	}
@@ -105,13 +116,14 @@ func (s *Service) account(ctx context.Context, userID string) (*auth.User, error
 	if user.IsAnonymous {
 		return nil, appErrors.NewForbidden("Sign in with an account to manage billing.")
 	}
-	if s.provider == nil {
-		return nil, &appErrors.AppError{
-			Code: "BILLING_UNAVAILABLE", HTTPStatus: http.StatusServiceUnavailable,
-			Message: "Billing is currently unavailable.",
-		}
-	}
 	return user, nil
+}
+
+func billingUnavailable() *appErrors.AppError {
+	return &appErrors.AppError{
+		Code: "BILLING_UNAVAILABLE", HTTPStatus: http.StatusServiceUnavailable,
+		Message: "Billing is currently unavailable.",
+	}
 }
 
 func (s *Service) checkoutReturnURL(path string) (*url.URL, error) {

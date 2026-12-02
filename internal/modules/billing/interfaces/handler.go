@@ -16,10 +16,11 @@ import (
 type Handler struct {
 	service *application.Service
 	webhook http.Handler
+	sync    *application.CheckoutSync
 }
 
-func NewHandler(service *application.Service, webhook http.Handler) *Handler {
-	return &Handler{service: service, webhook: webhook}
+func NewHandler(service *application.Service, webhook http.Handler, sync *application.CheckoutSync) *Handler {
+	return &Handler{service: service, webhook: webhook, sync: sync}
 }
 
 func (h *Handler) RegisterRoutes(r chi.Router, requireAuth func(http.Handler) http.Handler) {
@@ -31,6 +32,9 @@ func (h *Handler) RegisterRoutes(r chi.Router, requireAuth func(http.Handler) ht
 			r.Use(requireAuth)
 			r.Post("/checkout", h.checkout)
 			r.Post("/portal", h.portal)
+			if h.sync != nil {
+				r.Post("/sync", h.syncCheckout)
+			}
 		})
 	})
 }

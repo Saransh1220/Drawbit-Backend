@@ -85,9 +85,9 @@ func decodeSubscriptionEvent(id string, body []byte, now time.Time) (*domain.Sub
 	}
 
 	email := strings.ToLower(strings.TrimSpace(payload.Customer.Email))
-	if !validProviderID(payload.SubscriptionID, 128) || !validProviderID(payload.ProductID, 128) ||
-		!validProviderID(payload.Customer.ID, 128) || (userID != "" && !validProviderID(userID, 64)) ||
-		(payload.CheckoutID != "" && !validProviderID(payload.CheckoutID, 128)) ||
+	if !domain.ValidProviderID(payload.SubscriptionID, 128) || !domain.ValidProviderID(payload.ProductID, 128) ||
+		!domain.ValidProviderID(payload.Customer.ID, 128) || (userID != "" && !domain.ValidProviderID(userID, 64)) ||
+		(payload.CheckoutID != "" && !domain.ValidProviderID(payload.CheckoutID, 128)) ||
 		len(email) > 255 || strings.ContainsRune(email, 0) {
 		return nil, ErrWebhookPayload
 	}
@@ -101,18 +101,6 @@ func decodeSubscriptionEvent(id string, body []byte, now time.Time) (*domain.Sub
 		CheckoutID: payload.CheckoutID, ProductID: payload.ProductID, Status: status,
 		CancelAtEnd: payload.CancelAtEnd, PeriodEnd: payload.PeriodEnd,
 	}, nil
-}
-
-func validProviderID(value string, limit int) bool {
-	if value == "" || len(value) > limit {
-		return false
-	}
-	for _, ch := range value {
-		if !(ch >= 'a' && ch <= 'z' || ch >= 'A' && ch <= 'Z' || ch >= '0' && ch <= '9' || ch == '_' || ch == '-') {
-			return false
-		}
-	}
-	return true
 }
 
 func subscriptionStatus(eventType, status string) auth.SubscriptionStatus {

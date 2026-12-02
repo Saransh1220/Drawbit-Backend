@@ -57,7 +57,7 @@ func (s *WebhookStore) ProcessSubscriptionEvent(ctx context.Context, event domai
 			return nil
 		}
 
-		result, err := applySubscriptionEvent(ctx, tx, event, productID, monthlyCredits, now)
+		result, err := applySubscriptionEvent(ctx, tx, event, productID, monthlyCredits, now, false)
 		if err != nil {
 			return err
 		}
@@ -70,6 +70,13 @@ func (s *WebhookStore) ProcessSubscriptionEvent(ctx context.Context, event domai
 		return err
 	})
 	return outcome, err
+}
+
+func (s *WebhookStore) ReconcileCheckout(ctx context.Context, event domain.SubscriptionEvent, productID string, monthlyCredits int, now time.Time) error {
+	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		_, err := applySubscriptionEvent(ctx, tx, event, productID, monthlyCredits, now, true)
+		return err
+	})
 }
 
 type eventResult struct {
@@ -89,7 +96,7 @@ type billingAccount struct {
 	suspended                                             *int
 }
 
-func applySubscriptionEvent(ctx context.Context, tx pgx.Tx, event domain.SubscriptionEvent, productID string, monthlyCredits int, now time.Time) (eventResult, error) {
+func applySubscriptionEvent(ctx context.Context, tx pgx.Tx, event domain.SubscriptionEvent, productID string, monthlyCredits int, now time.Time, fromCheckout bool) (eventResult, error) {
 	// Serialize first ownership claims for the same provider objects, even when
 	// the candidate users do not share a database row.
 	for _, lock := range []string{"dodo:customer:" + event.CustomerID, "dodo:subscription:" + event.SubscriptionID} {
@@ -114,6 +121,13 @@ func applySubscriptionEvent(ctx context.Context, tx pgx.Tx, event domain.Subscri
 	ignore := func(reason string) (eventResult, error) {
 		return eventResult{domain.WebhookIgnored, reason, account.id}, nil
 	}
+	checkoutMatches := account.checkoutID != "" && event.CheckoutID == account.checkoutID
+	if fromCheckout && (!checkoutMatches || account.id != event.UserID || account.productID != productID ||
+		event.ProductID != productID || !event.GrantsPlus() || account.subscriptionID == event.SubscriptionID) {
+		// Recheck the owned checkout under lock. An older checkout must not
+		// replace or resurrect a subscription already linked by a webhook.
+		return ignore("checkout_superseded")
+	}
 	if event.ProductID != productID {
 		if account.subscriptionID != event.SubscriptionID {
 			return ignore("unrelated_product")
@@ -127,6 +141,10 @@ func applySubscriptionEvent(ctx context.Context, tx pgx.Tx, event domain.Subscri
 			event.OccurredAt.Equal(*account.lastEventAt) && account.lastEventRank != nil && rank <= *account.lastEventRank) {
 		return ignore("older_subscription_state")
 	}
+	if fromCheckout {
+		// A signed event wins if its provider timestamp equals checkout creation.
+		rank = 0
+	}
 
 	var historicalOwner string
 	err = tx.QueryRow(ctx, `SELECT user_id FROM dodo_webhook_events
@@ -139,7 +157,6 @@ func applySubscriptionEvent(ctx context.Context, tx pgx.Tx, event domain.Subscri
 		return ignore("subscription_already_owned")
 	}
 
-	checkoutMatches := account.checkoutID != "" && event.CheckoutID == account.checkoutID
 	if account.subscriptionID != "" && account.subscriptionID != event.SubscriptionID {
 		if historicalOwner != "" || !event.GrantsPlus() ||
 			(account.status != auth.StatusCanceled && account.status != auth.StatusInactive) ||

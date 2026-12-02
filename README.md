@@ -69,6 +69,8 @@ Set `DODO_PAYMENTS_API_KEY` and `DODO_PLUS_PRODUCT_ID` together to enable billin
 
 The authenticated POST routes are `/api/v1/billing/checkout`, with optional JSON `{"returnPath":"/path"}`, and `/api/v1/billing/portal`. Checkout records the Dodo session and product IDs. Subscription state changes are handled by the Dodo webhook.
 
+On checkout return, the signed-in client can POST `/api/v1/billing/sync` with optional `checkoutSessionId` and `subscriptionId` fields. Drawbit checks the account's stored checkout, fetches the associated Dodo payment and subscription, and can grant Plus for a confirmed purchase before its webhook arrives. Signed webhooks continue to handle lifecycle changes. The Dodo API key needs read access to Checkout Sessions, Payments and Subscriptions in the configured environment.
+
 ## Dodo subscription webhook
 
 Configure the Dodo endpoint to POST to `https://<backend-origin>/api/v1/billing/webhook`. Set `DODO_PAYMENTS_WEBHOOK_KEY` to that endpoint’s signing secret in the backend environment and restart the API. The webhook signing secret is separate from the API key. Use separate endpoints, secrets and databases for Test Mode and Live Mode.

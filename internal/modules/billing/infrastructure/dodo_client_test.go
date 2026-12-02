@@ -2,14 +2,70 @@ package infrastructure
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"sync/atomic"
 	"testing"
 
 	"github.com/drawbit/backend/internal/modules/billing/domain"
 	"github.com/drawbit/backend/internal/shared/config"
 )
+
+func TestDodoCheckoutLookupFollowsProviderReferences(t *testing.T) {
+	for _, tt := range []struct {
+		name, paymentStatus, paymentCheckout string
+		wantPaths                            int
+		wantMismatch                         bool
+	}{
+		{"active", "succeeded", "cks_owned", 3, false},
+		{"pending", "processing", "", 1, false},
+		{"different checkout", "succeeded", "cks_other", 2, true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			var calls atomic.Int32
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method != http.MethodGet || r.Header.Get("Authorization") != "Bearer test-key" {
+					t.Errorf("unexpected provider request: %s %s", r.Method, r.URL)
+				}
+				calls.Add(1)
+				switch r.URL.Path {
+				case "/checkouts/cks_owned":
+					fmt.Fprintf(w, `{"id":"cks_owned","payment_id":"pay_owned","payment_status":%q}`, tt.paymentStatus)
+				case "/payments/pay_owned":
+					fmt.Fprintf(w, `{"payment_id":"pay_owned","checkout_session_id":%q,"status":"succeeded",
+						"customer":{"customer_id":"cus_owned"},"subscription_ids":["sub_owned"]}`, tt.paymentCheckout)
+				case "/subscriptions/sub_owned":
+					fmt.Fprint(w, `{"subscription_id":"sub_owned","product_id":"prod_plus","status":"active",
+						"created_at":"2026-11-01T15:00:00Z","customer":{"customer_id":"cus_owned"},
+						"metadata":{"drawbit_user_id":"user_owned"}}`)
+				default:
+					w.WriteHeader(http.StatusNotFound)
+				}
+			}))
+			defer server.Close()
+			client := NewDodoClient(config.BillingConfig{APIKey: "test-key"})
+			client.baseURL = server.URL
+			got, err := client.ReadCheckout(t.Context(), "cks_owned")
+			if tt.wantMismatch {
+				if !errors.Is(err, domain.ErrCheckoutMismatch) {
+					t.Fatalf("expected checkout ownership mismatch, got %v", err)
+				}
+			} else if err != nil {
+				t.Fatal(err)
+			} else if tt.wantPaths == 1 && (got.State != domain.CheckoutPending || got.Subscription != nil) {
+				t.Fatalf("expected pending checkout, got %+v", got)
+			} else if tt.wantPaths == 3 && (got.Subscription == nil || !got.Subscription.GrantsPlus() ||
+				got.Subscription.UserID != "user_owned" || got.Subscription.SubscriptionID != "sub_owned") {
+				t.Fatalf("expected verified active subscription, got %+v", got.Subscription)
+			}
+			if int(calls.Load()) != tt.wantPaths {
+				t.Fatalf("made %d provider requests, want %d", calls.Load(), tt.wantPaths)
+			}
+		})
+	}
+}
 
 func TestDodoCheckoutAndPortalContract(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
