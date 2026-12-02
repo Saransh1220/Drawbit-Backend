@@ -74,6 +74,9 @@ func TestGoogleAuthenticationRejectsUntrustedTokens(t *testing.T) {
 }
 
 func TestGoogleAuthenticationWithPostgres(t *testing.T) {
+	if testing.Short() {
+		t.Skip("requires PostgreSQL")
+	}
 	dbURL := os.Getenv("DRAWBIT_TEST_DATABASE_URL")
 	if dbURL == "" {
 		t.Skip("set DRAWBIT_TEST_DATABASE_URL to a migrated test database")

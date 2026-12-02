@@ -15,6 +15,7 @@ dist/
 c.out
 coverage.txt
 coverage.html
+/coverage/
 
 # Dependency directories
 vendor/

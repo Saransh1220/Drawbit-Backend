@@ -1,2 +1,2 @@
-﻿package application
+package application
 

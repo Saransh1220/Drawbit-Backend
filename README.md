@@ -85,3 +85,11 @@ FROM dodo_webhook_events
 WHERE outcome = 'unresolved'
 ORDER BY created_at;
 ```
+
+## Tests and coverage
+
+- Run `go test -short ./...` for unit tests.
+- Run `go run ./tools/coverage` or `make coverage-check` for the unit coverage gate. Open `coverage/unit/index.html`.
+- Set `DRAWBIT_TEST_DATABASE_URL` to a separate migrated PostgreSQL test database. Run `go run ./cmd/migrate -db "<test database URL>" up` before the first run. Then run `go run ./tools/coverage -integration` or `make coverage-integration` for the combined unit and integration report at `coverage/integration/index.html`.
+
+The initial statement coverage floors are 40% for unit tests and 58% with PostgreSQL integration tests. Use `-threshold` or `COVERAGE_THRESHOLD` with Make to try a higher floor. Both reports include the raw coverage profile, function breakdown, JSON summary, and JSON Lines test results. GitHub Actions enforces the floors and uploads each report.

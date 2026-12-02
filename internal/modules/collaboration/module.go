@@ -1,2 +1,2 @@
-﻿package collaboration
+package collaboration
 

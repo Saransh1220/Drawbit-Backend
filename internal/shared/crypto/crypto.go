@@ -1,2 +1,2 @@
-﻿package crypto
+package crypto
 

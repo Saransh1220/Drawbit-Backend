@@ -1,2 +1,2 @@
-﻿package canvas
+package canvas
 

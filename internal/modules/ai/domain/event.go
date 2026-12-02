@@ -1,2 +1,2 @@
-﻿package domain
+package domain
 

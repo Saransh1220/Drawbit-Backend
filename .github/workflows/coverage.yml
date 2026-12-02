@@ -1,0 +1,59 @@
+name: Backend tests and coverage
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  unit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Run unit tests and enforce coverage
+        run: make coverage-check
+      - name: Upload unit reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: drawbit-backend-unit-coverage
+          path: coverage/unit/
+
+  postgres:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: drawbit_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d drawbit_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DRAWBIT_TEST_DATABASE_URL: postgres://postgres:postgres@localhost:5432/drawbit_test?sslmode=disable
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Apply database migrations
+        run: go run ./cmd/migrate -db "$DRAWBIT_TEST_DATABASE_URL" up
+      - name: Run tests with PostgreSQL and enforce coverage
+        run: make coverage-integration
+      - name: Upload PostgreSQL reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: drawbit-backend-postgres-coverage
+          path: coverage/integration/

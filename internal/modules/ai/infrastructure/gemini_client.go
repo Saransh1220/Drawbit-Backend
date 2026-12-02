@@ -1,2 +1,2 @@
-﻿package infrastructure
+package infrastructure
 
