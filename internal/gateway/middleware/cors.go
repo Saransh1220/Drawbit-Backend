@@ -12,7 +12,7 @@ func NewCORSMiddleware(allowedOrigins []string) func(http.Handler) http.Handler 
 		AllowedOrigins:   allowedOrigins,
 		AllowedMethods:   []string{"GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"},
 		AllowedHeaders:   []string{"Accept", "Authorization", "Content-Type", "X-CSRF-Token", "X-Request-ID"},
-		ExposedHeaders:   []string{"Link", "X-Request-ID"},
+		ExposedHeaders:   []string{"Link", "X-Request-ID", "Retry-After"},
 		AllowCredentials: true,
 		MaxAge:           300, // Maximum value for preflight cache in seconds
 	})

@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/drawbit/backend/internal/shared/crypto"
 	"github.com/joho/godotenv"
 )
 
@@ -63,7 +64,17 @@ type StorageConfig struct {
 
 // CryptoConfig holds the 32-byte secret key for AES-256-GCM encryption at rest.
 type CryptoConfig struct {
-	AtRestKeyBase64 string
+	CanvasEnabled     bool
+	AtRestKeyBase64   string
+	AtRestKeyID       string
+	AtRestDecryptKeys string
+}
+
+func (c CryptoConfig) CanvasKeyring() (*crypto.Keyring, error) {
+	if !c.CanvasEnabled {
+		return nil, nil
+	}
+	return crypto.NewKeyring(c.AtRestKeyID, c.AtRestKeyBase64, c.AtRestDecryptKeys)
 }
 
 // BillingConfig holds configuration for Dodo Payments.
@@ -138,6 +149,10 @@ func Load() (*Config, error) {
 	if err != nil || monthlyCredits < 0 || monthlyCredits > 2147483647 {
 		return nil, fmt.Errorf("PLUS_AI_MONTHLY_CREDITS must be a nonnegative PostgreSQL integer")
 	}
+	canvasEnabled, err := strconv.ParseBool(getEnv("DRAWBIT_CLOUD_CANVAS_ENABLED", "false"))
+	if err != nil {
+		return nil, fmt.Errorf("DRAWBIT_CLOUD_CANVAS_ENABLED must be a boolean")
+	}
 
 	cfg := &Config{
 		Server: ServerConfig{
@@ -171,7 +186,10 @@ func Load() (*Config, error) {
 			PublicURL:       getEnv("R2_PUBLIC_URL", ""),
 		},
 		Crypto: CryptoConfig{
-			AtRestKeyBase64: getEnv("DRAWBIT_AT_REST_KEY_B64", ""),
+			CanvasEnabled:     canvasEnabled,
+			AtRestKeyBase64:   getEnv("DRAWBIT_AT_REST_KEY_B64", ""),
+			AtRestKeyID:       getEnv("DRAWBIT_AT_REST_KEY_ID", ""),
+			AtRestDecryptKeys: getEnv("DRAWBIT_AT_REST_DECRYPT_KEYS_JSON", ""),
 		},
 		Billing: BillingConfig{
 			APIKey:         billingEnv("DODO_PAYMENTS_API_KEY", "your-dodo-payments-api-key"),
@@ -194,6 +212,9 @@ func Load() (*Config, error) {
 	}
 
 	if err := cfg.Billing.validate(cfg.Server.AppURL); err != nil {
+		return nil, err
+	}
+	if _, err := cfg.Crypto.CanvasKeyring(); err != nil {
 		return nil, err
 	}
 

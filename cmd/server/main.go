@@ -8,6 +8,7 @@ import (
 	"github.com/drawbit/backend/internal/gateway"
 	"github.com/drawbit/backend/internal/modules/auth"
 	"github.com/drawbit/backend/internal/modules/billing"
+	"github.com/drawbit/backend/internal/modules/canvas"
 	"github.com/drawbit/backend/internal/shared/config"
 	"github.com/drawbit/backend/internal/shared/database"
 	"github.com/drawbit/backend/internal/shared/redis"
@@ -53,6 +54,11 @@ func main() {
 
 	// 5. Initialize Modules (Modular Monolith)
 	authModule := auth.NewModule(dbPool, cfg, logger)
+	canvasModule, err := canvas.NewModule(dbPool, cfg.Crypto, logger)
+	if err != nil {
+		logger.Error("Failed to configure cloud canvases", "error", err)
+		os.Exit(1)
+	}
 
 	// 6. Build HTTP Router
 	router := gateway.NewRouter(gateway.RouterDeps{
@@ -62,6 +68,7 @@ func main() {
 		RedisClient:    redisClient,
 		AuthModule:     authModule,
 		BillingHandler: billing.NewModule(dbPool, cfg),
+		CanvasModule:   canvasModule,
 	})
 
 	// 7. Start HTTP Server

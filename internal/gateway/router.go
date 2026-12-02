@@ -9,6 +9,7 @@ import (
 	"github.com/drawbit/backend/internal/gateway/middleware"
 	"github.com/drawbit/backend/internal/modules/auth"
 	"github.com/drawbit/backend/internal/modules/billing/interfaces"
+	"github.com/drawbit/backend/internal/modules/canvas"
 	"github.com/drawbit/backend/internal/shared/config"
 	"github.com/drawbit/backend/pkg/response"
 	"github.com/go-chi/chi/v5"
@@ -25,6 +26,7 @@ type RouterDeps struct {
 	RedisClient    *redis.Client
 	AuthModule     *auth.Module
 	BillingHandler *interfaces.Handler
+	CanvasModule   *canvas.Module
 }
 
 // NewRouter builds and configures the root Chi HTTP router with all middlewares and routes.
@@ -83,10 +85,9 @@ func NewRouter(deps RouterDeps) http.Handler {
 		deps.AuthModule.RegisterRoutes(v1, authMiddleware.RequireAuth)
 		deps.BillingHandler.RegisterRoutes(v1, authMiddleware.RequireAuth)
 
-		// Subsequent modules (workspace, canvas, collaboration, ai)
-		// will be cleanly registered here:
-		// deps.WorkspaceModule.RegisterRoutes(v1, authMiddleware.RequireAuth)
-		// deps.CanvasModule.RegisterRoutes(v1, authMiddleware.RequireAuth)
+		if deps.CanvasModule != nil {
+			deps.CanvasModule.RegisterRoutes(v1, authMiddleware.RequireAuth)
+		}
 	})
 
 	return r
