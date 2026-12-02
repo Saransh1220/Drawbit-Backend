@@ -67,4 +67,19 @@ Set `DODO_PAYMENTS_API_KEY` and `DODO_PLUS_PRODUCT_ID` together to enable billin
 
 `DODO_PAYMENTS_ENVIRONMENT` defaults to `test_mode`. Use `live_mode` only with live credentials and an HTTPS frontend origin. `DODO_APP_BASE_URL` optionally overrides `APP_URL` for payment redirects. Set it to the frontend origin, such as `http://localhost:3001` in test mode.
 
-The authenticated POST routes are `/api/v1/billing/checkout`, with optional JSON `{"returnPath":"/path"}`, and `/api/v1/billing/portal`. Checkout records the Dodo session and product IDs. Subscription state changes are handled by the webhook work in DB-2-3.
+The authenticated POST routes are `/api/v1/billing/checkout`, with optional JSON `{"returnPath":"/path"}`, and `/api/v1/billing/portal`. Checkout records the Dodo session and product IDs. Subscription state changes are handled by the Dodo webhook.
+
+## Dodo subscription webhook
+
+Configure the Dodo endpoint to POST to `https://<backend-origin>/api/v1/billing/webhook`. Set `DODO_PAYMENTS_WEBHOOK_KEY` to that endpoint’s signing secret in the backend environment and restart the API. The webhook signing secret is separate from the API key. Use separate endpoints, secrets and databases for Test Mode and Live Mode.
+
+Subscribe to `subscription.active`, `subscription.renewed`, `subscription.updated`, `subscription.plan_changed`, `subscription.update_payment_method`, `subscription.paused`, `subscription.unpaused`, `subscription.on_hold`, `subscription.past_due`, `subscription.failed`, `subscription.cancelled`, and `subscription.expired`. Drawbit grants Plus for its configured product while active or trialing. `PLUS_AI_MONTHLY_CREDITS` defaults to 10. Repeated events and reactivation in the same UTC month preserve the remaining credits.
+
+The webhook verifies the raw signed body and writes the subscription change and audit outcome atomically. Unmatched accounts receive a retryable response and stay in `dodo_webhook_events` for investigation. Review unresolved deliveries with the query below. Resolve the checkout or account association, then replay the original delivery from the Dodo dashboard. The audit log keeps subscription references and outcomes without retaining the raw billing payload.
+
+```sql
+SELECT event_id, subscription_id, user_id, reason, created_at, updated_at
+FROM dodo_webhook_events
+WHERE outcome = 'unresolved'
+ORDER BY created_at;
+```

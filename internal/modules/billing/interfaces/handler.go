@@ -15,17 +15,23 @@ import (
 
 type Handler struct {
 	service *application.Service
+	webhook http.Handler
 }
 
-func NewHandler(service *application.Service) *Handler {
-	return &Handler{service: service}
+func NewHandler(service *application.Service, webhook http.Handler) *Handler {
+	return &Handler{service: service, webhook: webhook}
 }
 
 func (h *Handler) RegisterRoutes(r chi.Router, requireAuth func(http.Handler) http.Handler) {
 	r.Route("/billing", func(r chi.Router) {
-		r.Use(requireAuth)
-		r.Post("/checkout", h.checkout)
-		r.Post("/portal", h.portal)
+		if h.webhook != nil {
+			r.Method(http.MethodPost, "/webhook", h.webhook)
+		}
+		r.Group(func(r chi.Router) {
+			r.Use(requireAuth)
+			r.Post("/checkout", h.checkout)
+			r.Post("/portal", h.portal)
+		})
 	})
 }
 

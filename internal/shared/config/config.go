@@ -1,6 +1,7 @@
 package config
 
 import (
+	"encoding/base64"
 	"fmt"
 	"net/url"
 	"os"
@@ -67,10 +68,11 @@ type CryptoConfig struct {
 
 // BillingConfig holds configuration for Dodo Payments.
 type BillingConfig struct {
-	APIKey        string
-	WebhookSecret string
-	PlusProductID string
-	Environment   string // "test_mode" or "live_mode"
+	APIKey         string
+	WebhookKey     []byte
+	MonthlyCredits int
+	PlusProductID  string
+	Environment    string // "test_mode" or "live_mode"
 }
 
 const (
@@ -83,6 +85,9 @@ func (c BillingConfig) Enabled() bool {
 }
 
 func (c BillingConfig) validate(appURL string) error {
+	if len(c.WebhookKey) != 0 && !c.Enabled() {
+		return fmt.Errorf("DODO_PAYMENTS_WEBHOOK_KEY requires Dodo billing configuration")
+	}
 	if c.Environment != BillingTestMode && c.Environment != BillingLiveMode {
 		return fmt.Errorf("DODO_PAYMENTS_ENVIRONMENT must be test_mode or live_mode")
 	}
@@ -125,6 +130,15 @@ func Load() (*Config, error) {
 	// Silently ignore if .env does not exist (e.g. in container/production environments).
 	_ = godotenv.Load()
 
+	webhookKey, err := loadDodoWebhookKey()
+	if err != nil {
+		return nil, err
+	}
+	monthlyCredits, err := strconv.Atoi(getEnv("PLUS_AI_MONTHLY_CREDITS", "10"))
+	if err != nil || monthlyCredits < 0 || monthlyCredits > 2147483647 {
+		return nil, fmt.Errorf("PLUS_AI_MONTHLY_CREDITS must be a nonnegative PostgreSQL integer")
+	}
+
 	cfg := &Config{
 		Server: ServerConfig{
 			Port:   getEnv("PORT", "8080"),
@@ -160,10 +174,11 @@ func Load() (*Config, error) {
 			AtRestKeyBase64: getEnv("DRAWBIT_AT_REST_KEY_B64", ""),
 		},
 		Billing: BillingConfig{
-			APIKey:        billingEnv("DODO_PAYMENTS_API_KEY", "your-dodo-payments-api-key"),
-			WebhookSecret: getEnv("DODO_PAYMENTS_WEBHOOK_KEY", ""),
-			PlusProductID: billingEnv("DODO_PLUS_PRODUCT_ID", "p_prod_plus_tier"),
-			Environment:   strings.TrimSpace(getEnv("DODO_PAYMENTS_ENVIRONMENT", BillingTestMode)),
+			APIKey:         billingEnv("DODO_PAYMENTS_API_KEY", "your-dodo-payments-api-key"),
+			WebhookKey:     webhookKey,
+			MonthlyCredits: monthlyCredits,
+			PlusProductID:  billingEnv("DODO_PLUS_PRODUCT_ID", "p_prod_plus_tier"),
+			Environment:    strings.TrimSpace(getEnv("DODO_PAYMENTS_ENVIRONMENT", BillingTestMode)),
 		},
 		AI: AIConfig{
 			APIKey: getEnv("GEMINI_API_KEY", ""),
@@ -183,6 +198,18 @@ func Load() (*Config, error) {
 	}
 
 	return cfg, nil
+}
+
+func loadDodoWebhookKey() ([]byte, error) {
+	secret := billingEnv("DODO_PAYMENTS_WEBHOOK_KEY", "your-dodo-webhook-secret")
+	if secret == "" {
+		return nil, nil
+	}
+	key, err := base64.StdEncoding.Strict().DecodeString(strings.TrimPrefix(secret, "whsec_"))
+	if err != nil || len(key) < 24 {
+		return nil, fmt.Errorf("DODO_PAYMENTS_WEBHOOK_KEY must be a valid Dodo webhook signing secret")
+	}
+	return key, nil
 }
 
 // Keep existing development .env files with the old sample values usable.

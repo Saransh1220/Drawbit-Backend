@@ -56,7 +56,7 @@ func TestBillingRoutesWithPostgres(t *testing.T) {
 	service := application.NewService(accounts, simulatedBillingProvider{}, origin, "prod_test_plus")
 	router := NewRouter(RouterDeps{
 		Config: cfg, Logger: logger, AuthModule: auth.NewModule(pool, cfg, logger),
-		BillingHandler: interfaces.NewHandler(service),
+		BillingHandler: interfaces.NewHandler(service, nil),
 	})
 	post := func(path, token, body string, expected int) *httptest.ResponseRecorder {
 		t.Helper()

@@ -37,3 +37,17 @@ func TestBillingConfigValidation(t *testing.T) {
 		})
 	}
 }
+func TestDodoWebhookSecretValidation(t *testing.T) {
+	t.Setenv("DODO_PAYMENTS_WEBHOOK_KEY", "your-dodo-webhook-secret")
+	if key, err := loadDodoWebhookKey(); err != nil || len(key) != 0 {
+		t.Fatal("sample secret must leave webhook disabled")
+	}
+	t.Setenv("DODO_PAYMENTS_WEBHOOK_KEY", "whsec_invalid")
+	if _, err := loadDodoWebhookKey(); err == nil {
+		t.Fatal("malformed webhook key was accepted")
+	}
+	t.Setenv("DODO_PAYMENTS_WEBHOOK_KEY", "whsec_MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=")
+	if key, err := loadDodoWebhookKey(); err != nil || len(key) != 32 {
+		t.Fatal("a valid webhook key should decode")
+	}
+}

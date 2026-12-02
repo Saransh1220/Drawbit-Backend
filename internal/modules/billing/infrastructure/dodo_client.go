@@ -56,7 +56,8 @@ func (d *DodoClient) CreateCheckout(ctx context.Context, checkout domain.Checkou
 		CancelURL string            `json:"cancel_url"`
 		Metadata  map[string]string `json:"metadata"`
 		Flags     struct {
-			RedirectImmediately bool `json:"redirect_immediately"`
+			RedirectImmediately       bool `json:"redirect_immediately"`
+			AllowCustomerEditingEmail bool `json:"allow_customer_editing_email"`
 		} `json:"feature_flags"`
 	}{
 		Products:  []product{{ID: checkout.ProductID, Quantity: 1}},

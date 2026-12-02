@@ -17,7 +17,7 @@ func NewModule(pool *pgxpool.Pool, cfg *config.Config) *interfaces.Handler {
 		appURL, _ = url.Parse(cfg.Server.AppURL) // Config.Load validates the origin when billing is enabled.
 		provider = infrastructure.NewDodoClient(cfg.Billing)
 	}
-	return interfaces.NewHandler(application.NewService(
-		infrastructure.NewAccounts(pool), provider, appURL, cfg.Billing.PlusProductID,
-	))
+	checkout := application.NewService(infrastructure.NewAccounts(pool), provider, appURL, cfg.Billing.PlusProductID)
+	webhook := application.NewWebhookService(infrastructure.NewWebhookStore(pool), cfg.Billing.PlusProductID, cfg.Billing.MonthlyCredits)
+	return interfaces.NewHandler(checkout, interfaces.NewWebhookHandler(webhook, cfg.Billing.WebhookKey))
 }
