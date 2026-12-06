@@ -31,12 +31,3 @@ func TestPersonalOwnership(t *testing.T) {
 		}
 	}
 }
-
-func TestSnapshotWindow(t *testing.T) {
-	now := time.Unix(12345, 0)
-	for _, delay := range []time.Duration{0, time.Second, 30*time.Second - time.Millisecond, 30 * time.Second, time.Minute} {
-		if SnapshotDue(now, now.Add(delay)) != (delay >= 30*time.Second) {
-			t.Fatalf("unexpected decision at %v", delay)
-		}
-	}
-}

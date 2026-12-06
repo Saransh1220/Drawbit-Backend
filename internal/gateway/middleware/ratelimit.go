@@ -1,8 +1,8 @@
 package middleware
 
 import (
+	"net"
 	"net/http"
-	"strings"
 	"sync"
 	"time"
 
@@ -11,8 +11,8 @@ import (
 )
 
 type clientVisitor struct {
-	tokens    float64
-	lastSeen  time.Time
+	tokens   float64
+	lastSeen time.Time
 }
 
 // IPRateLimiter provides a token-bucket rate limiter per IP address.
@@ -89,13 +89,9 @@ func (rl *IPRateLimiter) Limit(next http.Handler) http.Handler {
 }
 
 func getIP(r *http.Request) string {
-	if xff := r.Header.Get("X-Forwarded-For"); xff != "" {
-		parts := strings.Split(xff, ",")
-		return strings.TrimSpace(parts[0])
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		return r.RemoteAddr
 	}
-	if xri := r.Header.Get("X-Real-IP"); xri != "" {
-		return strings.TrimSpace(xri)
-	}
-	parts := strings.Split(r.RemoteAddr, ":")
-	return parts[0]
+	return host
 }

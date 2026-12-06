@@ -10,9 +10,9 @@ import (
 
 // Response represents the standard unified API JSON response envelope.
 type Response struct {
-	Success bool            `json:"success"`
-	Data    any             `json:"data,omitempty"`
-	Error   *ErrorPayload   `json:"error,omitempty"`
+	Success bool          `json:"success"`
+	Data    any           `json:"data,omitempty"`
+	Error   *ErrorPayload `json:"error,omitempty"`
 }
 
 type ErrorPayload struct {

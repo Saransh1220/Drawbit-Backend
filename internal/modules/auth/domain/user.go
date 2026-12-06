@@ -27,28 +27,28 @@ const (
 
 // User represents the core user account domain entity.
 type User struct {
-	ID                     string             `json:"id"`
-	Email                  *string            `json:"email"`
-	DisplayName            *string            `json:"displayName"`
-	PasswordHash           *string            `json:"-"` // Never expose password hash in JSON
-	AvatarURL              *string            `json:"avatarUrl"`
-	IsAnonymous            bool               `json:"isAnonymous"`
-	IsAdmin                bool               `json:"isAdmin"`
-	SubscriptionTier       SubscriptionTier   `json:"subscriptionTier"`
-	SubscriptionStatus     SubscriptionStatus `json:"subscriptionStatus"`
-	DodoCustomerID         *string            `json:"dodoCustomerId,omitempty"`
-	DodoSubscriptionID     *string            `json:"dodoSubscriptionId,omitempty"`
-	DodoProductID          *string            `json:"dodoProductId,omitempty"`
-	DodoCheckoutSessionID  *string            `json:"dodoCheckoutSessionId,omitempty"`
-	CancelAtPeriodEnd      bool               `json:"cancelAtPeriodEnd"`
-	CurrentPeriodEnd       *time.Time         `json:"currentPeriodEnd,omitempty"`
-	AICreditsRemaining     int                `json:"aiCreditsRemaining"`
-	AICreditsLimit         int                `json:"aiCreditsLimit"`
-	AICreditsResetMonth    *string            `json:"aiCreditsResetMonth,omitempty"`
-	AICreditsUpdatedAt     *time.Time         `json:"aiCreditsUpdatedAt,omitempty"`
-	AILastUsedAt           *time.Time         `json:"aiLastUsedAt,omitempty"`
-	CreatedAt              time.Time          `json:"createdAt"`
-	UpdatedAt              time.Time          `json:"updatedAt"`
+	ID                    string             `json:"id"`
+	Email                 *string            `json:"email"`
+	DisplayName           *string            `json:"displayName"`
+	PasswordHash          *string            `json:"-"` // Never expose password hash in JSON
+	AvatarURL             *string            `json:"avatarUrl"`
+	IsAnonymous           bool               `json:"isAnonymous"`
+	IsAdmin               bool               `json:"isAdmin"`
+	SubscriptionTier      SubscriptionTier   `json:"subscriptionTier"`
+	SubscriptionStatus    SubscriptionStatus `json:"subscriptionStatus"`
+	DodoCustomerID        *string            `json:"dodoCustomerId,omitempty"`
+	DodoSubscriptionID    *string            `json:"dodoSubscriptionId,omitempty"`
+	DodoProductID         *string            `json:"dodoProductId,omitempty"`
+	DodoCheckoutSessionID *string            `json:"dodoCheckoutSessionId,omitempty"`
+	CancelAtPeriodEnd     bool               `json:"cancelAtPeriodEnd"`
+	CurrentPeriodEnd      *time.Time         `json:"currentPeriodEnd,omitempty"`
+	AICreditsRemaining    int                `json:"aiCreditsRemaining"`
+	AICreditsLimit        int                `json:"aiCreditsLimit"`
+	AICreditsResetMonth   *string            `json:"aiCreditsResetMonth,omitempty"`
+	AICreditsUpdatedAt    *time.Time         `json:"aiCreditsUpdatedAt,omitempty"`
+	AILastUsedAt          *time.Time         `json:"aiLastUsedAt,omitempty"`
+	CreatedAt             time.Time          `json:"createdAt"`
+	UpdatedAt             time.Time          `json:"updatedAt"`
 }
 
 // HasActivePlus reports whether the user's subscription grants Plus access.

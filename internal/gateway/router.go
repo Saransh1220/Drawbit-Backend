@@ -10,6 +10,7 @@ import (
 	"github.com/drawbit/backend/internal/modules/auth"
 	"github.com/drawbit/backend/internal/modules/billing/interfaces"
 	"github.com/drawbit/backend/internal/modules/canvas"
+	workspaceHTTP "github.com/drawbit/backend/internal/modules/workspace/interfaces"
 	"github.com/drawbit/backend/internal/shared/config"
 	"github.com/drawbit/backend/pkg/response"
 	"github.com/go-chi/chi/v5"
@@ -20,13 +21,14 @@ import (
 
 // RouterDeps encapsulates all runtime dependencies needed to construct the HTTP router.
 type RouterDeps struct {
-	Config         *config.Config
-	Logger         *slog.Logger
-	DBPool         *pgxpool.Pool
-	RedisClient    *redis.Client
-	AuthModule     *auth.Module
-	BillingHandler *interfaces.Handler
-	CanvasModule   *canvas.Module
+	Config          *config.Config
+	Logger          *slog.Logger
+	DBPool          *pgxpool.Pool
+	RedisClient     *redis.Client
+	AuthModule      *auth.Module
+	BillingHandler  *interfaces.Handler
+	CanvasModule    *canvas.Module
+	WorkspaceModule *workspaceHTTP.Handler
 }
 
 // NewRouter builds and configures the root Chi HTTP router with all middlewares and routes.
@@ -35,7 +37,6 @@ func NewRouter(deps RouterDeps) http.Handler {
 
 	// Global Middlewares
 	r.Use(chiMiddleware.RequestID)
-	r.Use(chiMiddleware.RealIP)
 	r.Use(middleware.NewCORSMiddleware(deps.Config.CORS.AllowedOrigins))
 	r.Use(middleware.RequestLogger(deps.Logger))
 	r.Use(chiMiddleware.Recoverer)
@@ -87,6 +88,9 @@ func NewRouter(deps RouterDeps) http.Handler {
 
 		if deps.CanvasModule != nil {
 			deps.CanvasModule.RegisterRoutes(v1, authMiddleware.RequireAuth)
+		}
+		if deps.WorkspaceModule != nil {
+			deps.WorkspaceModule.RegisterRoutes(v1, authMiddleware.RequireAuth)
 		}
 	})
 

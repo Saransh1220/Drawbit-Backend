@@ -15,10 +15,10 @@ import (
 type contextKey string
 
 const (
-	ContextKeyUserEmail     contextKey = "userEmail"
-	ContextKeyUserTier      contextKey = "userTier"
-	ContextKeyIsAdmin       contextKey = "isAdmin"
-	ContextKeyIsAnonymous   contextKey = "isAnonymous"
+	ContextKeyUserEmail   contextKey = "userEmail"
+	ContextKeyUserTier    contextKey = "userTier"
+	ContextKeyIsAdmin     contextKey = "isAdmin"
+	ContextKeyIsAnonymous contextKey = "isAnonymous"
 )
 
 // AuthMiddleware provides HTTP authentication middleware based on JWT tokens.
@@ -67,10 +67,6 @@ func extractToken(r *http.Request) string {
 	authHeader := r.Header.Get("Authorization")
 	if strings.HasPrefix(authHeader, "Bearer ") {
 		return strings.TrimPrefix(authHeader, "Bearer ")
-	}
-	// Fallback check for query param (used for WebSocket handshakes)
-	if token := r.URL.Query().Get("token"); token != "" {
-		return token
 	}
 	return ""
 }

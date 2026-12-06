@@ -9,6 +9,12 @@ import (
 // RegisterRoutes registers all authentication HTTP endpoints onto the chi router.
 func (h *AuthHandler) RegisterRoutes(r chi.Router, requireAuth func(http.Handler) http.Handler) {
 	r.Route("/auth", func(r chi.Router) {
+		r.Use(func(next http.Handler) http.Handler {
+			return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Cache-Control", "no-store")
+				next.ServeHTTP(w, r)
+			})
+		})
 		// Public authentication routes
 		r.Post("/register", h.Register)
 		r.Post("/login", h.Login)

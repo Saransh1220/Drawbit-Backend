@@ -7,7 +7,11 @@ func CanUsePersonalCloud(user *auth.User) bool {
 }
 
 func CanAccessPersonal(ownerID string, canvas Drawing) bool {
+	return canvas.DeletedAt == nil && OwnsPersonal(ownerID, canvas)
+}
+
+func OwnsPersonal(ownerID string, canvas Drawing) bool {
 	return ownerID != "" && canvas.OwnerID == ownerID && canvas.WorkspaceID == nil &&
-		canvas.FolderID == nil && canvas.DeletedAt == nil &&
+		canvas.FolderID == nil &&
 		canvas.Visibility == "private" && canvas.EncryptionMode == "rest"
 }

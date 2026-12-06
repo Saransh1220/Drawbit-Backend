@@ -1,8 +1,10 @@
 package canvas
 
 import (
+	"context"
 	"log/slog"
 	"net/http"
+	"time"
 
 	"github.com/drawbit/backend/internal/gateway/middleware"
 	"github.com/drawbit/backend/internal/modules/canvas/application"
@@ -16,6 +18,8 @@ import (
 type Module struct {
 	handler *interfaces.Handler
 	plus    func(http.Handler) http.Handler
+	service *application.Service
+	logger  *slog.Logger
 }
 
 func NewModule(pool *pgxpool.Pool, cfg config.CryptoConfig, logger *slog.Logger) (*Module, error) {
@@ -28,7 +32,28 @@ func NewModule(pool *pgxpool.Pool, cfg config.CryptoConfig, logger *slog.Logger)
 	if keys != nil {
 		service = application.NewService(repo, keys)
 	}
-	return &Module{handler: interfaces.NewHandler(service, logger), plus: middleware.RequireCanvasPlus(repo)}, nil
+	return &Module{handler: interfaces.NewHandler(service, logger), plus: middleware.RequireCanvasPlus(repo), service: service, logger: logger}, nil
+}
+
+func (m *Module) RunIdleCheckpoints(ctx context.Context) {
+	if m.service == nil {
+		return
+	}
+	ticker := time.NewTicker(10 * time.Second)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			batch, cancel := context.WithTimeout(ctx, 8*time.Second)
+			err := m.service.CheckpointIdleCanvases(batch)
+			cancel()
+			if err != nil && ctx.Err() == nil {
+				m.logger.Warn("canvas idle checkpoint batch failed")
+			}
+		}
+	}
 }
 
 func (m *Module) RegisterRoutes(r chi.Router, auth func(http.Handler) http.Handler) {

@@ -1,6 +1,9 @@
 package config
 
-import "testing"
+import (
+	"encoding/base64"
+	"testing"
+)
 
 func TestProductionRequiresGoogleClientID(t *testing.T) {
 	t.Setenv("ENV", "production")
@@ -46,7 +49,7 @@ func TestDodoWebhookSecretValidation(t *testing.T) {
 	if _, err := loadDodoWebhookKey(); err == nil {
 		t.Fatal("malformed webhook key was accepted")
 	}
-	t.Setenv("DODO_PAYMENTS_WEBHOOK_KEY", "whsec_MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=")
+	t.Setenv("DODO_PAYMENTS_WEBHOOK_KEY", "whsec_"+base64.StdEncoding.EncodeToString([]byte("0123456789abcdef0123456789abcdef")))
 	if key, err := loadDodoWebhookKey(); err != nil || len(key) != 32 {
 		t.Fatal("a valid webhook key should decode")
 	}

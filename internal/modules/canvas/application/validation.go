@@ -94,6 +94,10 @@ func NormalizeCreate(cmd CreateCommand) (CreateCommand, error) {
 	if !UUID(cmd.CanvasID) || cmd.WorkspaceID != nil || cmd.FolderID != nil {
 		return cmd, Validation("A Personal canvas requires a UUID and null workspaceId and folderId")
 	}
+	return normalizeCreateContent(cmd)
+}
+
+func normalizeCreateContent(cmd CreateCommand) (CreateCommand, error) {
 	cmd.Title = strings.TrimSpace(cmd.Title)
 	if cmd.Title == "" {
 		cmd.Title = "Untitled scene"

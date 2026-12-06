@@ -86,11 +86,44 @@ func TestSceneValidation(t *testing.T) {
 }
 
 type canvasMemory struct {
+	TeamRepository
+	TeamWriteTransaction
 	account      *auth.User
 	row          domain.Drawing
 	versions     []domain.Version
 	now          time.Time
 	failSnapshot bool
+	teamID       string
+	folders      map[string]string
+	activity     []string
+	failActivity bool
+	due          *time.Time
+}
+
+func (r *canvasMemory) LastCheckpoint(context.Context, string) (time.Time, error) {
+	if len(r.versions) == 0 {
+		return time.Time{}, nil
+	}
+	return r.versions[len(r.versions)-1].CreatedAt, nil
+}
+
+func (r *canvasMemory) ScheduleCheckpoint(_ context.Context, _ domain.Metadata, due *time.Time) error {
+	r.due = due
+	return nil
+}
+
+func (r *canvasMemory) DueCheckpoints(context.Context, int) ([]domain.DueCheckpoint, error) {
+	if r.due == nil || r.due.After(r.now) {
+		return nil, nil
+	}
+	return []domain.DueCheckpoint{{OwnerID: r.row.OwnerID, CanvasID: r.row.ID}}, nil
+}
+
+func (r *canvasMemory) LockDueDrawing(ctx context.Context, account, id string) (domain.Drawing, error) {
+	if r.due == nil || r.due.After(r.now) {
+		return domain.Drawing{}, ErrMissing
+	}
+	return r.Open(ctx, account, id)
 }
 
 func (r *canvasMemory) Transact(ctx context.Context, fn func(Transaction) error) error {
@@ -122,6 +155,50 @@ func (r *canvasMemory) LockAccount(context.Context, string) (*auth.User, error) 
 func (r *canvasMemory) LockDrawing(ctx context.Context, owner, id string) (domain.Drawing, error) {
 	return r.Open(ctx, owner, id)
 }
+
+func (r *canvasMemory) LockLifecycleDrawing(ctx context.Context, owner, id string) (domain.Drawing, error) {
+	return r.Open(ctx, owner, id)
+}
+
+func (r *canvasMemory) History(_ context.Context, owner, _, id, _ string, _ int) ([]domain.Version, error) {
+	if owner != r.row.OwnerID || id != r.row.ID {
+		return nil, ErrMissing
+	}
+	return r.versions, nil
+}
+
+func (r *canvasMemory) FindVersion(_ context.Context, drawingID, versionID string) (domain.Version, error) {
+	for _, v := range r.versions {
+		if v.ID == versionID && v.DrawingID == drawingID {
+			return v, nil
+		}
+	}
+	return domain.Version{}, ErrMissing
+}
+
+func (r *canvasMemory) ReadVersion(ctx context.Context, owner, _, drawingID, versionID string) (domain.Version, error) {
+	if owner != r.row.OwnerID || drawingID != r.row.ID {
+		return domain.Version{}, ErrMissing
+	}
+	return r.FindVersion(ctx, drawingID, versionID)
+}
+
+func (r *canvasMemory) RestoreDrawing(ctx context.Context, d domain.Drawing, prior int64) (domain.Metadata, error) {
+	d.DeletedAt = nil
+	return r.Save(ctx, d, prior, "", false)
+}
+
+func (r *canvasMemory) ChangeLifecycle(_ context.Context, d domain.Drawing, prior int64, deleting bool) (domain.Drawing, error) {
+	if r.row.Revision != prior || r.row.DeletedAt != nil {
+		return domain.Drawing{}, ErrMissing
+	}
+	d.UpdatedAt = r.now
+	if deleting {
+		d.DeletedAt = &d.UpdatedAt
+	}
+	r.row = d
+	return d, nil
+}
 func (r *canvasMemory) Insert(_ context.Context, v domain.Drawing, _ string) (domain.Drawing, error) {
 	if r.row.ID != "" {
 		return domain.Drawing{}, ErrMissing
@@ -130,16 +207,17 @@ func (r *canvasMemory) Insert(_ context.Context, v domain.Drawing, _ string) (do
 	r.row = v
 	return v, nil
 }
-func (r *canvasMemory) Save(_ context.Context, v domain.Drawing, prior int64, _ string) (domain.Metadata, error) {
+func (r *canvasMemory) Save(_ context.Context, v domain.Drawing, prior int64, _ string, changed bool) (domain.Metadata, error) {
 	if r.row.Revision != prior || r.row.OwnerID != v.OwnerID {
 		return domain.Metadata{}, ErrMissing
 	}
 	v.UpdatedAt = r.now
+	if changed {
+		due := r.now.Add(domain.IdleCheckpointDelay)
+		r.due = &due
+	}
 	r.row = v
 	return v.Metadata, nil
-}
-func (r *canvasMemory) LastSnapshot(context.Context, string) (time.Time, error) {
-	return r.versions[len(r.versions)-1].CreatedAt, nil
 }
 func (r *canvasMemory) InsertSnapshot(_ context.Context, v domain.Version) error {
 	if r.failSnapshot {
@@ -197,10 +275,10 @@ func TestSaveTransactionAndReplay(t *testing.T) {
 	if _, err := s.Save(ctx, "owner", save); !errors.Is(err, context.Canceled) {
 		t.Fatalf("lost cancellation: %v", err)
 	}
-	r.now = r.now.Add(30*time.Second - time.Millisecond)
+	r.now = r.now.Add(time.Millisecond)
 	updated, err := s.Save(t.Context(), "owner", save)
-	if err != nil || updated.Revision != 2 || len(r.versions) != 1 {
-		t.Fatalf("inside snapshot window: %+v %v", updated, err)
+	if err != nil || updated.Revision != 2 || len(r.versions) != 1 || r.due == nil {
+		t.Fatalf("rapid save should update the live scene and schedule an idle checkpoint: %+v %v", updated, err)
 	}
 	if repeat, err := s.Save(t.Context(), "owner", save); err != nil || repeat != updated {
 		t.Fatal("save retry changed metadata")
@@ -213,15 +291,15 @@ func TestSaveTransactionAndReplay(t *testing.T) {
 	_, err = s.Save(t.Context(), "owner", sameID)
 	codeIs(t, err, "CANVAS_REVISION_CONFLICT")
 
-	r.now = r.now.Add(time.Millisecond)
+	r.now = r.now.Add(domain.ActiveCheckpointInterval)
 	sameID.ExpectedRevision = 2
 	r.failSnapshot = true
 	if _, err := s.Save(t.Context(), "owner", sameID); err == nil || r.row.Revision != 2 {
 		t.Fatal("failed version did not roll back")
 	}
 	r.failSnapshot = false
-	if ack, err := s.Save(t.Context(), "owner", sameID); err != nil || ack.Revision != 3 || len(r.versions) != 2 {
-		t.Fatalf("snapshot boundary: %+v %v", ack, err)
+	if ack, err := s.Save(t.Context(), "owner", sameID); err != nil || ack.Revision != 3 || len(r.versions) != 2 || r.due != nil {
+		t.Fatalf("interval save missed its snapshot: %+v %v", ack, err)
 	}
 	r.now = r.now.Add(time.Minute)
 	noOp := sameID
@@ -235,5 +313,40 @@ func TestSaveTransactionAndReplay(t *testing.T) {
 	r.row.Ciphertext = r.versions[0].Ciphertext
 	if _, _, err := s.Open(t.Context(), "owner", create.CanvasID); err == nil {
 		t.Fatal("snapshot authenticated as live payload")
+	}
+}
+
+func TestLifecycleRollsBackWhenSnapshotFails(t *testing.T) {
+	keys, err := crypto.NewKeyring("tests", base64.StdEncoding.EncodeToString(make([]byte, 32)), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	repo := &canvasMemory{
+		now:     time.Unix(12345, 0),
+		account: &auth.User{ID: "owner", SubscriptionTier: auth.TierPlus, SubscriptionStatus: auth.StatusActive},
+	}
+	service := NewService(repo, keys)
+	canvas, err := service.Create(t.Context(), "owner", CreateCommand{
+		CanvasID: uuid.NewString(), Title: "Original",
+		Mutation: Mutation{ID: uuid.NewString(), Payload: json.RawMessage(emptyScene)},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := RevisionCommand{CanvasID: canvas.ID, MutationID: uuid.NewString(), ExpectedRevision: 1}
+	originalReceipt := repo.row.Receipt.ID
+	repo.failSnapshot = true
+	if _, err := service.Rename(t.Context(), "owner", cmd, "Updated"); err == nil ||
+		repo.row.Title != "Original" || repo.row.Revision != 1 || repo.row.Receipt.ID != originalReceipt {
+		t.Fatal("failed rename changed the canvas")
+	}
+	if _, err := service.Delete(t.Context(), "owner", cmd); err == nil ||
+		repo.row.DeletedAt != nil || repo.row.Revision != 1 || repo.row.Receipt.ID != originalReceipt {
+		t.Fatal("failed delete changed the canvas")
+	}
+	repo.failSnapshot = false
+	deleted, err := service.Delete(t.Context(), "owner", cmd)
+	if err != nil || deleted.DeletedAt == nil || deleted.Revision != 2 || len(repo.versions) != 2 {
+		t.Fatalf("delete after rollback did not succeed: %v", err)
 	}
 }

@@ -236,6 +236,12 @@ func (r *PostgresRefreshTokenRepository) FindByTokenHash(ctx context.Context, to
 	return &t, nil
 }
 
+func (r *PostgresRefreshTokenRepository) Consume(ctx context.Context, id string) (bool, error) {
+	result, err := r.pool.Exec(ctx, `UPDATE auth_refresh_tokens SET revoked=TRUE
+		WHERE id=$1 AND revoked=FALSE AND expires_at>clock_timestamp()`, id)
+	return result.RowsAffected() == 1, err
+}
+
 func (r *PostgresRefreshTokenRepository) Revoke(ctx context.Context, id string) error {
 	query := `UPDATE auth_refresh_tokens SET revoked = TRUE WHERE id = $1`
 	_, err := r.pool.Exec(ctx, query, id)

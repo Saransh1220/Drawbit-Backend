@@ -14,13 +14,13 @@ import (
 )
 
 const (
-	unitCoverageFloor        = 40.0
-	integrationCoverageFloor = 58.0
+	unitCoverageFloor        = 47.0
+	integrationCoverageFloor = 74.0
 )
 
 func main() {
 	integration := flag.Bool("integration", false, "include PostgreSQL integration tests")
-	threshold := flag.Float64("threshold", unitCoverageFloor, "minimum statement coverage percentage (58 for integration by default)")
+	threshold := flag.Float64("threshold", unitCoverageFloor, "minimum statement coverage percentage (74 for integration by default)")
 	flag.Parse()
 	explicitThreshold := false
 	flag.Visit(func(f *flag.Flag) { explicitThreshold = explicitThreshold || f.Name == "threshold" })

@@ -6,18 +6,20 @@ This document tracks the end-to-end production software development life cycle (
 
 ## Migration Dashboard
 
-| Phase | Description | Status | Progress | Target |
-| :--- | :--- | :---: | :---: | :--- |
-| **Phase 0** | Architecture, Decoupling & Scaffolding | **COMPLETED** | 100% | Frontend decoupled, backend scaffolded |
-| **Phase 1** | Core Foundation & Infrastructure | **COMPLETED** | 100% | Config, DB Pool, Redis, Router, Migrations |
-| **Phase 2** | Authentication & User Management | **COMPLETED** | 100% | JWT, Google OAuth2, Guest Mode, Auth Context |
-| **Phase 3** | Canvas & Drawing Lifecycle Engine | **NEXT UP** | 0% | REST API, Postgres JSONB/Blob Storage, Versions |
-| **Phase 4** | Workspaces, Folders & Team RBAC | **TODO** | 0% | Workspaces, Folders, Invites, Activity Log |
-| **Phase 5** | High-Frequency Realtime Collaboration | **TODO** | 0% | WebSockets, Live Cursors, Presence, Redis Pub/Sub |
-| **Phase 6** | Progressive AI Diagram Streaming | **TODO** | 0% | SSE Stream, Gemini 2.5/Pro, Token Bucket Limits |
-| **Phase 7** | Billing, Webhooks & Entitlements | **TODO** | 0% | Dodo Payments/Stripe, HMAC Webhooks, Tier Guards |
-| **Phase 8** | Feedback & Admin Operations | **TODO** | 0% | Presigned S3 screenshots, Admin Review Portal |
-| **Phase 9** | Production Hardening, CI/CD & Deploy | **TODO** | 0% | Docker Distroless, Healthchecks, k6 Load Tests |
+| Phase | Description | Status | Remaining work |
+| :--- | :--- | :--- | :--- |
+| **Phase 0** | Architecture, Decoupling & Scaffolding | **Complete** | Closed foundational migration work |
+| **Phase 1** | Core Foundation & Infrastructure | **Implemented** | Production operations tracked in Phase 9 |
+| **Phase 2** | Authentication & User Management | **Implemented** | Verify provider configuration and sign-in flows in staging |
+| **Phase 3** | Canvas & Drawing Lifecycle | **Personal verified locally** | Retention, local scale validation, and team canvas scope |
+| **Phase 4** | Workspaces, Folders & Team RBAC | **Open** | Server routes and RBAC, team canvas placement, frontend integration |
+| **Phase 5** | Real-time Collaboration | **Open** | Authenticated sharing, WebSockets, presence, and multi-user synchronization |
+| **Phase 6** | AI Diagram Streaming | **Open** | Go streaming routes, entitlements and credits, frontend integration |
+| **Phase 7** | Billing, Webhooks & Entitlements | **Dodo implemented** | Environment and end-to-end provider acceptance |
+| **Phase 8** | Feedback & Admin Operations | **Open** | API and object storage integration, server-side admin review |
+| **Phase 9** | Production Hardening, CI/CD & Deploy | **Partial** | Existing health probes, plus deployment, monitoring, backups, and load testing still to complete |
+
+The deployed Drawbit app still uses Firebase. The Go backend migration is being built and tested locally at `http://localhost:3001`. Hosted deployment and remote acceptance are outside the current scope.
 
 ---
 
@@ -63,7 +65,7 @@ This document tracks the end-to-end production software development life cycle (
 
 ---
 
-### Phase 2: Authentication & User Management Domain (COMPLETED)
+### Phase 2 — Authentication and user management
 *Goal: Replace Firebase Auth with secure, self-hosted JWT authentication supporting Google OAuth2 and Guest/Anonymous users.*
 
 - [x] **2.1 User Repository & Domain Models** (`internal/modules/auth`)
@@ -85,33 +87,55 @@ This document tracks the end-to-end production software development life cycle (
   - [x] Extracts Bearer token, validates signature, verifies expiration.
   - [x] Injects user context (`UserID`, `UserEmail`, `UserTier`, `IsAdmin`, `IsAnonymous`) into request context.
 - [x] **2.6 Unit & Integration Tests**
-  - [x] 100% pass on TokenService, StrategyFactory, and AuthMiddleware test suites.
+  - [x] Go auth suites cover the token service, strategy factory, and middleware. Frontend `src/auth.ts` uses the typed Go API client for authentication and session restoration.
+- [ ] **2.7 Staging acceptance** for provider settings and email, Google, and guest sign-in.
 
 ---
 
-### Phase 3: Canvas & Drawing Lifecycle Domain
-*Goal: Replace Firestore drawing document operations with optimized relational queries, JSONB storage, and versioning snapshots.*
+### Phase 3 — Canvas and drawing lifecycle
 
-- [ ] **3.1 Canvas REST CRUD Endpoints** (`internal/modules/canvas`)
-  - [ ] `POST /api/v1/canvases`: Create canvas (supports encrypted and rest payloads).
-  - [ ] `GET /api/v1/canvases`: List user's canvases (paginated, with workspace & folder filtering).
-  - [ ] `GET /api/v1/canvases/{id}`: Fetch single canvas metadata & elements payload.
-  - [ ] `PUT /api/v1/canvases/{id}`: Debounced autosave update.
-  - [ ] `PATCH /api/v1/canvases/{id}/rename`: Fast metadata-only rename.
-  - [ ] `DELETE /api/v1/canvases/{id}`: Soft delete canvas.
-- [ ] **3.2 Canvas Versioning Engine**
-  - [ ] `POST /api/v1/canvases/{id}/versions`: Record snapshot (with reasons: autosave, restore, manual).
-  - [ ] `GET /api/v1/canvases/{id}/versions`: List version history with pagination.
-  - [ ] `POST /api/v1/canvases/{id}/versions/{versionId}/restore`: Point-in-time restore.
-- [ ] **3.3 Large Blob Storage Integration** (`internal/shared/storage`)
-  - [ ] Store payloads < 2MB in Postgres `JSONB`.
-  - [ ] Offload payloads > 2MB to Cloudflare R2, returning presigned URLs.
-- [ ] **3.4 Frontend Wiring**
-  - [ ] Replace `drawingAtRest.ts`, `drawingRename.ts`, and `drawingVersioning.ts` calls with Go API client.
+**Status as of 4 December 2026:** Personal Plus is implemented and verified on the local app at `http://localhost:3001` with the Go API on port 8092. The local PostgreSQL schema reports migration `000007`, clean. The current implementation is local.
+
+#### Implemented and verified locally
+
+- [x] **3.1 Personal cloud CRUD and library.** Create, open, list, autosave, rename, and soft-delete private Personal canvases through `/api/v1/canvases`. The list supports cursor pagination, literal title search, and recent filtering. A server acknowledgement drives the “Saved to cloud” state. A fresh browser can load saved content.
+- [x] **3.2 Revision safety and recovery.** Writes check the expected revision and use mutation IDs for safe retries. Conflicting edits can be reopened or saved as a separate canvas. Account-scoped device drafts stay separate from cloud scenes. The library menu provides access to the current device draft, older draft recovery, and Recently deleted. Restoring a deleted canvas recovers its original ID.
+- [x] **3.3 Version storage and scheduling.** Live edits autosave promptly. The first changed save at least five minutes after the previous checkpoint records a new checkpoint during continuous editing. A pending change is checkpointed about one minute after editing stops, with a ten-second worker scan interval. The pending deadline is durable in PostgreSQL. Unchanged saves and replayed mutations leave it alone. Create, rename, delete, and restore have explicit checkpoints. A restore captures the preceding live scene, and a named checkpoint records the current scene without advancing its revision. Existing snapshots are retained.
+- [x] **3.4 Full-page history and Markdown notes.** The editor and library History panel open the same read-only history view with paginated checkpoints, side-by-side comparison, overlay, separate Earlier and Current views, and a changes list for canvas properties and note content. The Notes view shows the saved and current text, including unchanged notes. Each snapshot stores elements and the complete notes payload, including Markdown and rich-text notes. Restore returns the saved title, drawing, and notes.
+- [x] **3.5 Dashboard and editor sidebar.** Grid and list cards lazy-load the authorized saved scene and render an actual thumbnail from its drawing content. Cloud previews follow the saved revision and stay in browser memory. Empty canvases have a blank state. Older browser-only entries depend on an existing device thumbnail. The dashboard has working search, sorting of loaded entries, and a mobile sidebar that can open and close. Rename and Delete are in per-canvas menus. Refresh runs automatically, and Retry appears after a library error.
+- [x] **3.6 Data and access controls.** The Go API validates the current database account entitlement and private Personal ownership. AES-256-GCM protects live scenes and snapshots at rest, responses use `Cache-Control: no-store`, and the scene size limit is 1,200,000 UTF-8 bytes. The forward migrations are `000005_canvas_persistence`, `000006_canvas_restore`, and `000007_canvas_checkpoint_schedule`.
+
+**Evidence:** Frontend type checking and 73 Vitest tests passed. Go tests and vet passed, including a separate gateway run against migrated PostgreSQL. The gateway suite covered revision conflicts, ownership, concurrent checkpoint processing, Markdown retention, and restore. Chrome smoke tests at port 3001 covered save and reload, history and note comparison, restore and deleted-canvas recovery, grouping across a real idle interval, named checkpoints, thumbnails in a fresh browser context and after a save, and the redesigned menus and mobile navigation.
+
+#### Local staging rehearsal on 4 December 2026
+
+Ran Chrome at `http://localhost:3001` using two separate signed-in browser contexts and a separate non-owner account. The test browser routed API calls to a fresh Go process and a disposable PostgreSQL database with synthetic data and keys.
+
+- [x] Created a drawing with a note, reopened it from a second browser context, and confirmed the non-owner could neither open it, list its checkpoints, nor delete it.
+- [x] Forced a two-session revision conflict. The original retained the first browser's edit, and **Save as new** preserved the second browser's draft in a separate canvas.
+- [x] Restarted the API while an idle checkpoint was pending. After the real idle deadline, exactly one checkpoint contained the latest note. Deleted and recovered the canvas in the UI with its original ID and notes.
+- [x] Rehearsed migration `000006` to `000007` with saved records and disabled and re-enabled the feature flag. Rotated the active encryption key while retaining the previous reader key. Restored a PostgreSQL dump to another disposable database and read back the live scene and snapshots written under both keys.
+
+All 73 frontend tests and type checking passed. The Go test suite passed with PostgreSQL integration enabled, and `go vet` passed. This rehearsal used local infrastructure. Deployed validation is deferred until hosting is in scope.
+
+#### Remaining work
+
+- [x] Document the hosted staging release, key inventory, acceptance, and feature-flag rollback sequence. See the [hosted staging rollout](docs/CANVAS_API.md#hosted-staging-rollout).
+- **Future deployment, deferred.** When hosting is in scope, use the runbook to audit existing rows, verify keys and backups, and run hosted acceptance before enabling Go-backed canvas saving.
+- [ ] Make the cross-account, browser reopen, save conflict, delete/recover, and checkpoint worker restart scenarios repeatable locally and in CI. The local browser smoke exercises used temporary accounts.
+- [ ] Agree on version-history and trash retention, purge behavior, and the cost of keeping encrypted snapshots. Existing snapshots and deleted canvases can accumulate.
+- [ ] Profile large libraries and busy checkpoint queues. Dashboard previews currently fetch a full saved scene per visible cloud card. Decide from measurements whether to add a private revision-keyed thumbnail endpoint. Larger scenes beyond the current size cap and any R2/cloud object storage design remain open.
+- [ ] Extend cloud canvas placement, history, and previews to team workspaces and folders after Phase 4 establishes server-side access rules. Cloud sharing and share-mode encryption belong to the collaboration work. Browser draft recovery is available for individual drafts. Bulk browser imports and Firebase data import are outside the current rollout.
+
+API contract: [Personal cloud canvas API](docs/CANVAS_API.md).
 
 ---
 
-### Phase 4: Workspaces, Folders & Team RBAC Domain
+### Phase 4 — Workspaces, folders, and team access
+
+See the [local workspace and folder permissions plan](docs/WORKSPACE_PERMISSIONS_PLAN.md).
+
+The current workspace, folder, invite, and activity UI uses browser-backed storage. The Go gateway needs workspace routes, database-backed authorization, and frontend integration before team canvases can use cloud persistence.
 *Goal: Replace Firestore workspace subcollections with high-performance SQL relational joins and strict role-based access control.*
 
 - [ ] **4.1 Workspace CRUD** (`internal/modules/workspace`)
@@ -134,11 +158,13 @@ This document tracks the end-to-end production software development life cycle (
 
 ---
 
-### Phase 5: High-Frequency Realtime Collaboration Engine
+### Phase 5 — Real-time collaboration
+
+Personal cloud canvas version conflicts are handled through optimistic revision checks. Shared rooms, presence, and simultaneous scene editing are separate work.
 *Goal: Replace Firestore 50ms cursor polling with zero-database-cost WebSockets and in-memory Redis Pub/Sub broadcast.*
 
 - [ ] **5.1 WebSocket Gateway & Upgrade Handler** (`internal/modules/collaboration`)
-  - [ ] Authenticated WebSocket handshake: `GET /ws/canvas/{drawingId}?token=...`
+  - [ ] Authorize the canvas and establish an authenticated WebSocket handshake with short-lived connection credentials.
   - [ ] Connection pool management with heartbeat ping/pong.
 - [ ] **5.2 In-Memory Room Hub**
   - [ ] Client registry, room join/leave lifecycle, channel-based non-blocking broadcasts.
@@ -152,11 +178,13 @@ This document tracks the end-to-end production software development life cycle (
   - [ ] `element:delta`: Real-time drawing stroke broadcast.
 - [ ] **5.5 Frontend Wiring**
   - [ ] Implement typed WebSocket client in `fluxDraw-v2`.
-  - [ ] Connect `useLiveCursors.ts`, `usePresence.ts`, `useRealtimeDrawing.ts`.
+  - [ ] Wire the live cursor, presence, and scene synchronization hooks to the new client.
 
 ---
 
-### Phase 6: Progressive AI Diagram Streaming Engine
+### Phase 6 — AI diagram streaming
+
+The Go gateway still needs the AI routes and the frontend needs the Go streaming integration.
 *Goal: Implement low-latency Server-Sent Events (SSE) to render AI diagram nodes progressively on the canvas as tokens arrive.*
 
 - [ ] **6.1 Gemini Go Client Integration** (`internal/modules/ai`)
@@ -173,23 +201,18 @@ This document tracks the end-to-end production software development life cycle (
 
 ---
 
-### Phase 7: Billing, Webhooks & Entitlements Gateway
-*Goal: Replace Firebase Cloud Functions billing webhooks with HMAC-verified Go handlers.*
+### Phase 7 — Billing, webhooks, and entitlements
 
-- [ ] **7.1 Checkout & Customer Portal** (`internal/modules/billing`)
-  - [ ] `POST /api/v1/billing/checkout`: Create subscription checkout session.
-  - [ ] `POST /api/v1/billing/portal`: Customer portal link for cancellations/upgrades.
-- [ ] **7.2 HMAC Webhook Verification**
-  - [ ] `POST /api/v1/billing/webhook`: Verify cryptographic signatures (Dodo Payments / Stripe).
-  - [ ] Process idempotently: log raw event in `billing_events` table before applying changes.
-- [ ] **7.3 Entitlements Enforcement**
-  - [ ] Middleware checking `user.subscription_tier` for Plus-only features (cloud sync, team workspaces).
-- [ ] **7.4 Frontend Wiring**
-  - [ ] Connect `useBillingState.ts` and `billing.ts` to backend billing endpoints.
+- [x] **7.1** Dodo checkout, customer portal, and checkout return synchronization via `/billing/checkout`, `/billing/portal`, and `/billing/sync`.
+- [x] **7.2** Signature-verified Dodo webhooks, idempotent billing event processing, and subscription state stored in PostgreSQL.
+- [x] **7.3** Frontend checkout and portal integration, return synchronization, and fresh account entitlement checks for Personal cloud canvases.
+- [ ] **7.4** Verify configured Dodo checkout, portal, webhook delivery, entitlement changes and revocation, and return URLs end to end in staging and before production activation. Extend server-side guards as team and AI routes ship.
 
 ---
 
-### Phase 8: Feedback & Admin Operations
+### Phase 8 — Feedback and admin operations
+
+The feedback UI still stores submissions in the browser. The Go gateway needs feedback and admin routes, and the upload path needs an object storage integration.
 *Goal: Migrate feedback submission and screenshot uploads from Firebase Storage to S3/R2.*
 
 - [ ] **8.1 Presigned Screenshot Upload URL**
@@ -209,9 +232,12 @@ This document tracks the end-to-end production software development life cycle (
   - [ ] Stage 1: Build Go binary.
   - [ ] Stage 2: Copy binary into minimal distroless/scratch container (~25MB total image size).
 - [ ] **9.2 Observability & Health Checks**
-  - [ ] `/healthz` (liveness probe) and `/readyz` (readiness probe verifying DB & Redis connectivity).
+  - [x] Existing `/health` liveness and `/ready` PostgreSQL and Redis readiness routes.
+  - [ ] Wire the probes into the deployment and configure monitoring and alerts.
   - [ ] Prometheus metrics endpoint (`/metrics`).
 - [ ] **9.3 Production Deployment Config**
   - [ ] `docker-compose.prod.yml` with Caddy (automatic HTTPS), Postgres, Redis, and Go app.
-- [ ] **9.4 End-to-End Stress & Load Testing**
+- [ ] **9.4 CI/CD and recovery drills**
+  - [ ] Automate tests, migration checks, deploy and rollback, and database plus keyring backup/restore verification.
+- [ ] **9.5 End-to-End Stress & Load Testing**
   - [ ] Run `k6` benchmark simulating 500 concurrent collaborative drawing sessions.

@@ -94,19 +94,30 @@ func (s *Service) seal(d *domain.Drawing, operation, owner string, input []byte,
 }
 
 func (s *Service) snapshot(ctx context.Context, tx Transaction, meta domain.Metadata, reason domain.SnapshotReason, payload []byte) error {
+	return s.snapshotScoped(ctx, tx, meta, nil, reason, payload, meta.OwnerID)
+}
+
+func (s *Service) snapshotScoped(ctx context.Context, tx Transaction, meta domain.Metadata, workspace *string, reason domain.SnapshotReason, payload []byte, actor string) error {
 	version := domain.Version{
-		ID: uuid.NewString(), DrawingID: meta.ID, Title: meta.Title, ActorID: meta.OwnerID,
-		KeyID: s.keys.ActiveID(), SourceRevision: meta.Revision, Reason: reason, CreatedAt: meta.UpdatedAt,
+		ID: uuid.NewString(), DrawingID: meta.ID, Title: meta.Title, ActorID: actor,
+		KeyID: s.keys.ActiveID(), SourceRevision: meta.Revision, Reason: reason, CreatedAt: meta.UpdatedAt, WorkspaceID: workspace,
 	}
 	if meta.EditorName != nil {
 		version.ActorName = *meta.EditorName
 	}
+	return s.writeCheckpoint(ctx, tx, meta, version, payload)
+}
+
+func (s *Service) writeCheckpoint(ctx context.Context, tx Transaction, meta domain.Metadata, version domain.Version, payload []byte) error {
 	var err error
 	version.Ciphertext, err = s.keys.Seal(aad(version.KeyID, version.DrawingID, version.ID, version.SourceRevision), payload)
 	if err != nil {
 		return err
 	}
-	return tx.InsertSnapshot(ctx, version)
+	if err := tx.InsertSnapshot(ctx, version); err != nil {
+		return err
+	}
+	return tx.ScheduleCheckpoint(ctx, meta, nil)
 }
 
 func (s *Service) Create(ctx context.Context, owner string, cmd CreateCommand) (domain.Metadata, error) {
@@ -205,15 +216,19 @@ func (s *Service) Save(ctx context.Context, owner string, cmd SaveCommand) (doma
 		if err := s.seal(&d, "save", owner, input, cmd.Mutation); err != nil {
 			return err
 		}
-		ack, err = tx.Save(ctx, d, cmd.ExpectedRevision, cmd.ClientID)
-		if err != nil || bytes.Equal(previous, cmd.Payload) {
+		changed := !bytes.Equal(previous, cmd.Payload)
+		ack, err = tx.Save(ctx, d, cmd.ExpectedRevision, cmd.ClientID, changed)
+		if err != nil || !changed {
 			return err
 		}
-		last, err := tx.LastSnapshot(ctx, d.ID)
-		if err != nil || !domain.SnapshotDue(last, ack.UpdatedAt) {
+		last, err := tx.LastCheckpoint(ctx, ack.ID)
+		if err != nil {
 			return err
 		}
-		return s.snapshot(ctx, tx, ack, domain.Autosaved, cmd.Payload)
+		if ack.UpdatedAt.Sub(last) >= domain.ActiveCheckpointInterval {
+			return s.snapshot(ctx, tx, ack, domain.Autosaved, cmd.Payload)
+		}
+		return nil
 	})
 	if err != nil {
 		return domain.Metadata{}, err
@@ -232,11 +247,19 @@ func (s *Service) Open(ctx context.Context, owner, id string) (domain.Metadata, 
 	if err != nil {
 		return domain.Metadata{}, nil, err
 	}
-	payload, err := s.keys.Open(d.KeyID, d.Ciphertext, aad(d.KeyID, d.ID, "", d.PayloadRevision), MaxSceneBytes)
-	if err != nil || !json.Valid(payload) {
-		return domain.Metadata{}, nil, errors.New("canvas payload unreadable")
+	payload, err := s.openPayload(d)
+	if err != nil {
+		return domain.Metadata{}, nil, err
 	}
 	return d.Metadata, payload, nil
+}
+
+func (s *Service) openPayload(d domain.Drawing) (json.RawMessage, error) {
+	payload, err := s.keys.Open(d.KeyID, d.Ciphertext, aad(d.KeyID, d.ID, "", d.PayloadRevision), MaxSceneBytes)
+	if err != nil || !json.Valid(payload) {
+		return nil, errors.New("canvas payload unreadable")
+	}
+	return payload, nil
 }
 
 func (s *Service) List(ctx context.Context, owner string, query domain.PageQuery) ([]domain.Metadata, error) {

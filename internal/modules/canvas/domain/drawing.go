@@ -15,8 +15,10 @@ type Drawing struct {
 	Metadata
 	WorkspaceID, FolderID      *string
 	Visibility, EncryptionMode string
+	FolderVisibility           string
 	DeletedAt                  *time.Time
 	PayloadRevision            int64
+	TeamSharedSinceRevision    int64
 	Ciphertext, KeyID          string
 	Receipt                    Receipt
 }
@@ -26,7 +28,13 @@ type Receipt struct {
 	MAC                           []byte
 }
 
+type TeamMetadata struct {
+	Metadata
+	WorkspaceID, FolderID, Visibility string
+}
+
 type PageQuery struct {
+	Deleted     bool
 	Limit       int
 	Search      string
 	RecentSince *time.Time
@@ -36,4 +44,11 @@ type PageQuery struct {
 type Position struct {
 	UpdatedAt time.Time
 	ID        string
+}
+
+func (d Drawing) LastEditorID() string {
+	if d.Receipt.ActorID != "" {
+		return d.Receipt.ActorID
+	}
+	return d.OwnerID
 }

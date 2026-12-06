@@ -126,13 +126,19 @@ func (s *AuthService) RefreshToken(ctx context.Context, rawRefreshToken string) 
 		return nil, appErrors.NewUnauthorized("refresh token has expired or been revoked")
 	}
 
-	// Revoke the used refresh token immediately (Token Rotation to prevent reuse attacks)
-	_ = s.tokenRepo.Revoke(ctx, storedToken.ID)
-
 	// Fetch user details
 	user, err := s.userRepo.FindByID(ctx, storedToken.UserID)
 	if err != nil || user == nil {
 		return nil, appErrors.NewUnauthorized("user account not found")
+	}
+
+	// Only one request can exchange a given refresh token, even across processes.
+	consumed, err := s.tokenRepo.Consume(ctx, storedToken.ID)
+	if err != nil {
+		return nil, err
+	}
+	if !consumed {
+		return nil, appErrors.NewUnauthorized("refresh token has expired or been revoked")
 	}
 
 	return s.createSession(ctx, user)

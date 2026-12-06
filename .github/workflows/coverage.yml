@@ -2,7 +2,6 @@ name: Backend tests and coverage
 
 on:
   push:
-    branches: [main, master]
   pull_request:
 
 permissions:
@@ -16,6 +15,12 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
+      - name: Check Go formatting
+        run: test -z "$(gofmt -l cmd internal pkg tools | tee /dev/stderr)"
+      - name: Vet and build
+        run: |
+          go vet ./...
+          go build ./...
       - name: Run unit tests and enforce coverage
         run: make coverage-check
       - name: Upload unit reports
