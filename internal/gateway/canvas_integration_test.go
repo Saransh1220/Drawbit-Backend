@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"os"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -105,8 +106,11 @@ func TestPersonalCanvasHTTPWithPostgres(t *testing.T) {
 	other, outsider := account(false)
 	_, guest := account(true)
 
+	var requestNumber atomic.Uint32
 	do := func(router http.Handler, method, path, token, media, body string) *httptest.ResponseRecorder {
 		req := httptest.NewRequest(method, "/api/v1/canvases"+path, strings.NewReader(body))
+		// These requests exercise canvas behavior; middleware tests cover IP rate limiting.
+		req.RemoteAddr = fmt.Sprintf("[2001:db8::%x]:1234", requestNumber.Add(1))
 		if token != "" {
 			req.Header.Set("Authorization", "Bearer "+token)
 		}
