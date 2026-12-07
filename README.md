@@ -93,3 +93,43 @@ ORDER BY created_at;
 - Set `DRAWBIT_TEST_DATABASE_URL` to a separate migrated PostgreSQL test database. Run `go run ./cmd/migrate -db "<test database URL>" up` before the first run. Then run `go run ./tools/coverage -integration` or `make coverage-integration` for the combined unit and integration report at `coverage/integration/index.html`.
 
 The statement coverage floors are 47% for unit tests and 74% with PostgreSQL integration tests. GitHub Actions also checks Go formatting, runs go vet, and builds the backend on each push and pull request. Use `-threshold` or `COVERAGE_THRESHOLD` with Make to try a higher floor. Both reports include the raw coverage profile, function breakdown, JSON summary, and JSON Lines test results. GitHub Actions enforces the floors and uploads each report.
+
+## Canvas retention
+
+Use the backend maintenance command to preview and optionally apply retention to
+Go-managed, encrypted at-rest canvases in Personal and team workspaces. The
+server does not run retention on a schedule. Autosave still updates the current
+canvas, including its Markdown notes, independently of history cleanup.
+
+| Scope | When a row is eligible | What stays |
+| --- | --- | --- |
+| `history` | An automatic checkpoint on an active canvas is older than 90 days or outside its 100 newest automatic checkpoints. | The newest automatic checkpoint, named versions, lifecycle checkpoints, the current canvas, and versions for canvases in trash. |
+| `trash` | The canvas was soft-deleted more than 30 days ago. | Canvases with a named version, an unsupported version format or reason, an out-of-scope version, or any standalone legacy notes. These require a separate review. |
+
+Configure `DRAWBIT_RETENTION_DATABASE_URL` for the intended database. The
+command has no fallback to the server's environment file or database URL. To
+review one batch of up to 100 candidates per scope, run:
+
+```sh
+go run ./cmd/canvas-retention -scope history
+go run ./cmd/canvas-retention -scope trash
+```
+
+Each preview reports a candidate count, whether another batch is available, and
+a confirmation value for a nonempty batch. It leaves the database unchanged.
+When authorized to delete, take a recoverable database backup and use the
+confirmation from the same target and scope:
+
+```sh
+go run ./cmd/canvas-retention -scope history -confirm "<history confirmation>"
+go run ./cmd/canvas-retention -scope trash -confirm "<trash confirmation>"
+```
+
+If the reviewed rows changed or a canvas is busy, the batch aborts. Run a fresh
+preview before every retry or subsequent batch. History cleanup permanently
+removes each selected checkpoint and the notes snapshot it contains. If a
+history page was open during cleanup, reopen it if its selected version or
+pagination cursor was removed. Trash cleanup permanently removes the canvas and
+its version history, including recovery checkpoints. Workspace audit entries
+remain stored. Their visibility still follows the workspace activity access
+rules, so entries that require the canvas to be present will become hidden.
