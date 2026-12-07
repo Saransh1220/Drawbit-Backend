@@ -45,7 +45,6 @@ func (h *Handler) teamSave(w http.ResponseWriter, r *http.Request) {
 		h.failure(w, r, "team_save", err)
 		return
 	}
-	h.live.publish(requestLiveScope(r), nil, liveEvent{Type: "changed"})
 	response.OK(w, map[string]any{"canvas": toTeamCanvas(meta)})
 }
 

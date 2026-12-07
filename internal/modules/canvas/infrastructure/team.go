@@ -4,7 +4,6 @@ import (
 	"context"
 	"time"
 
-	auth "github.com/drawbit/backend/internal/modules/auth/domain"
 	"github.com/drawbit/backend/internal/modules/canvas/application"
 	"github.com/drawbit/backend/internal/modules/canvas/domain"
 	"github.com/drawbit/backend/internal/shared/crypto"
@@ -83,27 +82,4 @@ func (r *Repository) ListTeam(ctx context.Context, actor, workspace, folder stri
 		err = application.ErrMissing
 	}
 	return items, err
-}
-
-func (r *Repository) LiveTeamAccess(ctx context.Context, actor, workspace, canvas string) (revision int64, name string, err error) {
-	var tier auth.SubscriptionTier
-	var status auth.SubscriptionStatus
-	var anonymous bool
-	err = r.pool.QueryRow(ctx, `SELECT d.revision,coalesce(nullif(left(actor.display_name,80),''),'Workspace member'),
-		payer.subscription_tier,payer.subscription_status,payer.is_anonymous`+teamWorkspace+
-		` JOIN users payer ON payer.id=w.owner_id
-		   JOIN drawings d ON d.workspace_id=w.id
-		   JOIN folders f ON f.id=d.folder_id AND f.workspace_id=w.id
-		   WHERE `+teamMembership+` AND d.id=$3 AND d.user_id=w.owner_id AND d.deleted_at IS NULL
-		    AND d.visibility='public' AND d.folder_visibility='public' AND f.visibility='public'
-		    AND d.encryption_mode='rest' AND d.rest_cipher_format=$4
-		    AND d.elements_encrypted IS NOT NULL AND d.rest_key_id IS NOT NULL`,
-		actor, workspace, canvas, crypto.Format).Scan(&revision, &name, &tier, &status, &anonymous)
-	if err != nil {
-		return 0, "", translate(err)
-	}
-	if !domain.CanUsePersonalCloud(&auth.User{IsAnonymous: anonymous, SubscriptionTier: tier, SubscriptionStatus: status}) {
-		return 0, "", application.ErrMissing
-	}
-	return revision, name, nil
 }

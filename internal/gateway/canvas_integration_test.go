@@ -537,15 +537,21 @@ func TestPersonalCanvasHTTPWithPostgres(t *testing.T) {
 		mismatchedID := putCanvas("Mismatched workspace", otherFolder, "public")
 		teamPath := "/workspaces/" + team
 		otherPath := "/workspaces/" + otherTeam
-		liveTicket := func(path, canvasID string) string { return path + "/" + canvasID + "/live/ticket" }
-		teamRequest("POST", liveTicket(teamPath, publicID), memberToken, "", 200, "")
-		teamRequest("POST", liveTicket(teamPath, publicID), staleFree, "", 200, "")
-		teamRequest("POST", liveTicket(teamPath, publicID), "", "", 401, "UNAUTHORIZED")
-		teamRequest("POST", liveTicket(teamPath, publicID), outsider, "", 404, "NOT_FOUND")
-		teamRequest("POST", liveTicket(otherPath, publicID), staleFree, "", 404, "NOT_FOUND")
-		teamRequest("POST", liveTicket(teamPath, privateID), staleFree, "", 404, "NOT_FOUND")
-		teamRequest("POST", liveTicket(teamPath, legacyPrivateID), memberToken, "", 404, "NOT_FOUND")
-		teamRequest("POST", liveTicket(teamPath, mismatchedID), staleFree, "", 404, "NOT_FOUND")
+		// A normal workspace canvas must not expose the former implicit live session.
+		for _, token := range []string{staleFree, memberToken} {
+			if rec := do(teamRouter, "POST", teamPath+"/"+publicID+"/live/ticket", token, "", ""); rec.Code != http.StatusNotFound {
+				t.Fatalf("former canvas-scoped ticket route returned %d", rec.Code)
+			}
+		}
+		upgrade := httptest.NewRequest("GET", "/api/v1/canvas-live/"+team+"/"+publicID, nil)
+		upgrade.Header.Set("Authorization", "Bearer "+memberToken)
+		upgrade.Header.Set("Connection", "Upgrade")
+		upgrade.Header.Set("Upgrade", "websocket")
+		recorder := httptest.NewRecorder()
+		teamRouter.ServeHTTP(recorder, upgrade)
+		if recorder.Code != http.StatusNotFound {
+			t.Fatalf("former canvas-scoped WebSocket route returned %d", recorder.Code)
+		}
 		newID := uuid.NewString()
 		teamCreate := func(folder string) string {
 			return fmt.Sprintf(`{"id":%q,"mutationId":%q,"title":"Team cloud fixture","workspaceId":%q,"folderId":%q,"payload":%s}`,
@@ -573,7 +579,6 @@ func TestPersonalCanvasHTTPWithPostgres(t *testing.T) {
 		}
 		exec("UPDATE users SET subscription_status='canceled' WHERE id=$1", owner)
 		teamRequest("PUT", teamPath+"/"+newID, staleFree, save(2, uuid.NewString(), scene), 402, "WORKSPACE_PLUS_REQUIRED")
-		teamRequest("POST", liveTicket(teamPath, publicID), memberToken, "", 404, "NOT_FOUND")
 		teamRequest("GET", teamPath+"/"+newID, staleFree, "", 200, "")
 		exec("UPDATE users SET subscription_status='trialing' WHERE id=$1", owner)
 		teamDelete := "?expectedRevision=2&mutationId=" + uuid.NewString()
