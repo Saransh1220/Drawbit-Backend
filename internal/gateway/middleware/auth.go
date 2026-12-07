@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/drawbit/backend/internal/modules/auth/application"
 	"github.com/drawbit/backend/internal/modules/auth/interfaces"
@@ -15,6 +16,7 @@ import (
 type contextKey string
 
 const (
+	contextKeyExpiresAt   contextKey = "accessExpiresAt"
 	ContextKeyUserEmail   contextKey = "userEmail"
 	ContextKeyUserTier    contextKey = "userTier"
 	ContextKeyIsAdmin     contextKey = "isAdmin"
@@ -72,10 +74,18 @@ func extractToken(r *http.Request) string {
 }
 
 func injectClaims(ctx context.Context, claims *application.CustomClaims) context.Context {
+	if claims.ExpiresAt != nil {
+		ctx = context.WithValue(ctx, contextKeyExpiresAt, claims.ExpiresAt.Time)
+	}
 	ctx = context.WithValue(ctx, interfaces.ContextKeyUserID, claims.UserID)
 	ctx = context.WithValue(ctx, ContextKeyUserEmail, claims.Email)
 	ctx = context.WithValue(ctx, ContextKeyUserTier, claims.SubscriptionTier)
 	ctx = context.WithValue(ctx, ContextKeyIsAdmin, claims.IsAdmin)
 	ctx = context.WithValue(ctx, ContextKeyIsAnonymous, claims.IsAnonymous)
 	return ctx
+}
+
+func AccessTokenExpiresAt(ctx context.Context) time.Time {
+	expires, _ := ctx.Value(contextKeyExpiresAt).(time.Time)
+	return expires
 }

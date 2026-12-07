@@ -22,18 +22,21 @@ import (
 type Handler struct {
 	service *application.Service
 	logger  *slog.Logger
+	live    *liveHub
 }
 
-func NewHandler(service *application.Service, logger *slog.Logger) *Handler {
-	return &Handler{service: service, logger: logger}
+func NewHandler(service *application.Service, logger *slog.Logger, access LiveCanvasAccess) *Handler {
+	return &Handler{service: service, logger: logger, live: newLiveHub(access)}
 }
 
-func (h *Handler) RegisterRoutes(r chi.Router, auth, plus func(http.Handler) http.Handler) {
+func (h *Handler) RegisterRoutes(r chi.Router, auth, plus func(http.Handler) http.Handler, origins []string) {
+	r.Get("/canvas-live/{workspace}/{id}", h.liveConnect(origins))
 	r.Route("/canvases", func(r chi.Router) {
 		r.Use(h.private)
 		r.Use(auth)
 		r.Get("/workspaces/{workspace}", h.teamList)
 		r.Get("/workspaces/{workspace}/{id}", h.teamOpen)
+		r.Post("/workspaces/{workspace}/{id}/live/ticket", h.issueLiveTicket)
 		r.Post("/workspaces/{workspace}", h.teamCreate)
 		r.Put("/workspaces/{workspace}/{id}", h.teamSave)
 		r.Delete("/workspaces/{workspace}/{id}", h.delete)
