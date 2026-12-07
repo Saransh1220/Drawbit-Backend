@@ -899,6 +899,77 @@ func TestPersonalCanvasHTTPWithPostgres(t *testing.T) {
 		}
 		moveRequest("PATCH", movePath+"/access", staleFree, moveBody(6, uuid.NewString(), shared, "public"), 200, "")
 		moveRequest("POST", versionsPath+"/"+publicVersion+"/restore", staleFree, restoreBody(7, uuid.NewString()), 409, "CANVAS_RESTORE_PRIVATE_VERSION")
+		bulkFolder := uuid.NewString()
+		exec("INSERT INTO folders (id,workspace_id,name,visibility,created_by) VALUES ($1,$2,'Drafts','private',$3)", bulkFolder, team, owner)
+		folderPath := teamPath + "/folders/" + bulkFolder
+		folderRequest := func(method, path, token, body string, status int, code string) json.RawMessage {
+			t.Helper()
+			req := httptest.NewRequest(method, "/api/v1"+path, strings.NewReader(body))
+			req.RemoteAddr = "[2001:db8::1]:12345"
+			req.Header.Set("Content-Type", "application/json")
+			req.Header.Set("Authorization", "Bearer "+token)
+			rec := httptest.NewRecorder()
+			moveRouter.ServeHTTP(rec, req)
+			var out struct {
+				Data  json.RawMessage
+				Error struct{ Code string }
+			}
+			if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil || rec.Code != status || out.Error.Code != code {
+				t.Fatalf("folder %s %s expected %d %s, got %d: %s", method, path, status, code, rec.Code, rec.Body)
+			}
+			return out.Data
+		}
+		liveID, trashID := uuid.NewString(), uuid.NewString()
+		for _, id := range []string{liveID, trashID} {
+			moveRequest("POST", teamPath, staleFree, strings.Replace(strings.Replace(privateBody, newID, id, 1), private, bulkFolder, 1), 201, "")
+		}
+		livePath, trashPath := teamPath+"/"+liveID, teamPath+"/"+trashID
+		liveOld := moveRequest("GET", livePath+"/versions", staleFree, "", 200, "").Data.Items[0].ID
+		moveRequest("DELETE", trashPath+"?expectedRevision=1&mutationId="+uuid.NewString(), staleFree, "", 200, "")
+		folderRequest("GET", folderPath+"/impact", memberToken, "", 403, "FORBIDDEN")
+		preview := func() workspaceDomain.FolderImpact {
+			t.Helper()
+			var impact workspaceDomain.FolderImpact
+			if err := json.Unmarshal(folderRequest("GET", folderPath+"/impact", staleFree, "", 200, ""), &impact); err != nil ||
+				impact.CanvasCount != 1 || impact.TrashCount != 1 || impact.BlockedCount != 0 || len(impact.Review) != 64 {
+				t.Fatalf("unexpected folder preview: %+v (%v)", impact, err)
+			}
+			return impact
+		}
+		changeVisibility := func(visibility, review string) string {
+			return fmt.Sprintf(`{"visibility":%q,"review":%q}`, visibility, review)
+		}
+		staleImpact := preview()
+		moveRequest("PUT", livePath, staleFree, save(1, uuid.NewString(), richScene), 200, "")
+		folderRequest("PATCH", folderPath, staleFree, changeVisibility("public", staleImpact.Review), 409, "FOLDER_IMPACT_CHANGED")
+		folderRequest("PATCH", folderPath, staleFree, changeVisibility("public", preview().Review), 200, "")
+		if got := moveRequest("GET", livePath, memberToken, "", 200, ""); got.Data.Canvas.Revision != 3 ||
+			!bytes.Equal(got.Data.Payload, marshalScene(richScene)) {
+			t.Fatal("publishing did not preserve the current drawing and notes")
+		}
+		moveRequest("POST", livePath+"/versions/"+liveOld+"/restore", staleFree, restoreBody(3, uuid.NewString()), 409, "CANVAS_RESTORE_PRIVATE_VERSION")
+		folderRequest("PATCH", folderPath, staleFree, changeVisibility("private", preview().Review), 200, "")
+		moveRequest("GET", livePath, memberToken, "", 404, "NOT_FOUND")
+		relocate := func(folder, visibility string) string {
+			return fmt.Sprintf(`{"destinationFolderId":%q,"expectedVisibility":%q,"review":%q}`, folder, visibility, preview().Review)
+		}
+		folderRequest("DELETE", folderPath, staleFree, relocate(otherFolder, "public"), 404, "NOT_FOUND")
+		folderRequest("DELETE", folderPath, staleFree, relocate(shared, "private"), 409, "FOLDER_IMPACT_CHANGED")
+		folderRequest("DELETE", folderPath, staleFree, relocate(shared, "public"), 200, "")
+		folderRequest("GET", folderPath+"/impact", staleFree, "", 404, "NOT_FOUND")
+		if got := moveRequest("GET", livePath, memberToken, "", 200, ""); got.Data.Canvas.FolderID != shared || got.Data.Canvas.Revision != 5 ||
+			!bytes.Equal(got.Data.Payload, marshalScene(richScene)) {
+			t.Fatal("deleting a folder failed to move its canvas into the reviewed destination")
+		}
+		trashHistory := moveRequest("GET", trashPath+"/versions", staleFree, "", 200, "")
+		if len(trashHistory.Data.Items) != 2 || trashHistory.Data.Items[0].ID == "retained" {
+			t.Fatal("relocation duplicated the deletion checkpoint")
+		}
+		recovered := moveRequest("POST", trashPath+"/versions/"+trashHistory.Data.Items[0].ID+"/restore", staleFree, restoreBody(5, uuid.NewString()), 200, "")
+		if recovered.Data.Canvas.FolderID != shared || string(recovered.Data.Payload) != markdownScene {
+			t.Fatal("recovery did not preserve the destination and notes")
+		}
+		moveRequest("GET", trashPath, memberToken, "", 404, "NOT_FOUND")
 		exec("UPDATE workspace_members SET status='suspended' WHERE workspace_id=$1 AND user_id=$2", team, adminID)
 		teamRequest("GET", teamPath+"/"+publicID, adminToken, "", 404, "NOT_FOUND")
 		teamRequest("PUT", teamPath+"/"+publicID, adminToken, save(3, uuid.NewString(), richScene), 404, "NOT_FOUND")

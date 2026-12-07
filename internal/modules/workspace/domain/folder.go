@@ -10,3 +10,10 @@ type Folder struct {
 	CreatedAt   int64  `json:"createdAt"`
 	UpdatedAt   int64  `json:"updatedAt"`
 }
+
+type FolderImpact struct {
+	CanvasCount  int    `json:"canvasCount"`
+	TrashCount   int    `json:"trashCount"`
+	BlockedCount int    `json:"blockedCount"`
+	Review       string `json:"review"`
+}

@@ -118,3 +118,9 @@ The current Plus workspace owner can move an owned at-rest canvas to a different
 Publishing a private canvas sets a revision boundary. Owners can still browse earlier checkpoints, but restoring a version from before that boundary requires the canvas to be private. Publishing it again establishes a new boundary. Activity follows both event-time and current visibility. The move API does not change an entire folder's visibility or support moves between workspaces.
 
 Migration 000011 adds the revision boundary and permits move receipts. Its down migration refuses to drop an active history boundary.
+
+## Occupied folders
+
+An eligible owner can read `GET /workspaces/{workspace}/folders/{folder}/impact` to see live, trashed, and unsupported canvas counts. The response's review value identifies the current folder and canvas revisions. Send it with a visibility PATCH. For deletion of an occupied folder, send `destinationFolderId`, `expectedVisibility`, and `review` in the DELETE body. The destination must belong to the same workspace. Empty folders also support bodyless deletion.
+
+The write transaction rechecks the contents and destination. Moving rows or changing scope advances their revisions so older saves fail safely. Publication establishes the same restore boundary as individual canvas moves. Existing trash stays owner-only even when relocated into a shared folder. A blocked count indicates legacy or unsupported canvases that require individual handling. A stale review requires a new preview and confirmation.

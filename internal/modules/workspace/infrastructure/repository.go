@@ -122,10 +122,10 @@ func (r Repository) InsertFolder(ctx context.Context, f domain.Folder) (bool, er
 }
 func (r Repository) UpdateFolder(ctx context.Context, f domain.Folder) error {
 	cmd, err := r.db.Exec(ctx, `UPDATE folders f SET name=$3,visibility=$4,color=$5,updated_at=clock_timestamp()
- WHERE f.workspace_id=$1 AND f.id=$2 AND (f.visibility=$4 OR NOT EXISTS (SELECT 1 FROM drawings d WHERE d.folder_id=f.id))`,
+ WHERE f.workspace_id=$1 AND f.id=$2`,
 		f.WorkspaceID, f.ID, f.Name, f.Visibility, f.Color)
 	if err == nil && cmd.RowsAffected() == 0 {
-		return api.NewConflict("Move the canvases before changing this folder’s visibility")
+		return api.NewNotFound("Folder")
 	}
 	return err
 }

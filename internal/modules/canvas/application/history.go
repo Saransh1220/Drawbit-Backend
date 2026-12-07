@@ -40,7 +40,7 @@ func (s *Service) ScopedHistory(ctx context.Context, owner, workspace, id, after
 	if err != nil || afterRetained {
 		return items, err
 	}
-	if len(items) > 0 && items[0].Reason == domain.Deleted && items[0].SourceRevision == drawing.Revision-1 {
+	if len(items) > 0 && items[0].Reason == domain.Deleted {
 		return items, nil
 	}
 	return append([]domain.Version{retainedVersion(drawing)}, items...), nil

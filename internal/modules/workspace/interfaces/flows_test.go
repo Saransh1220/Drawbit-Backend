@@ -38,6 +38,7 @@ type workspaceMemory struct {
 	verified  map[string]bool
 	events    []domain.Activity
 	occupied  bool
+	impact    domain.FolderImpact
 }
 
 func newWorkspaceMemory() *workspaceMemory {
@@ -115,6 +116,18 @@ func (m *workspaceMemory) InsertFolder(_ context.Context, folder domain.Folder) 
 }
 func (m *workspaceMemory) UpdateFolder(_ context.Context, folder domain.Folder) error {
 	m.folders[folder.ID] = folder
+	return nil
+}
+func (m *workspaceMemory) FolderImpact(_ context.Context, _ domain.Folder, _ string) (domain.FolderImpact, error) {
+	return m.impact, nil
+}
+func (m *workspaceMemory) ApplyFolderPlacement(_ context.Context, source, destination domain.Folder, _ *auth.User, expected int) error {
+	if expected != m.impact.CanvasCount+m.impact.TrashCount {
+		return api.NewConflict("wrong count")
+	}
+	if source.ID != destination.ID {
+		m.occupied = false
+	}
 	return nil
 }
 func (m *workspaceMemory) DeleteFolder(_ context.Context, _, folder string) (bool, error) {
@@ -374,4 +387,35 @@ func TestInviteAndMemberRoutes(t *testing.T) {
 	request("POST", "/invites/"+next+"/accept", testOutsider, "", 200)
 	request("POST", path+"/leave", testOutsider, "", 200)
 	request("GET", path, testOutsider, "", 404)
+}
+
+func TestOccupiedFolderReview(t *testing.T) {
+	memory, request := workspaceFixture(t)
+	path := "/workspaces/" + testWorkspace
+	request("POST", "/workspaces", testOwner, `{"id":"`+testWorkspace+`","name":"Team"}`, 201)
+	source := path + "/folders/" + testFolder
+	request("POST", path+"/folders", testOwner, `{"id":"`+testFolder+`","name":"Drafts","visibility":"private"}`, 201)
+	var destination string
+	for _, folder := range memory.folders {
+		if folder.Name == "General" {
+			destination = folder.ID
+		}
+	}
+	memory.occupied = true
+	memory.impact = domain.FolderImpact{CanvasCount: 2, TrashCount: 1, Review: "reviewed"}
+	if preview := request("GET", source+"/impact", testOwner, "", 200); !bytes.Contains(preview, []byte(`"canvasCount":2`)) {
+		t.Fatalf("incorrect preview %s", preview)
+	}
+	request("GET", source+"/impact", testOutsider, "", 404)
+	request("PATCH", source, testOwner, `{"visibility":"public"}`, 409)
+	request("PATCH", source, testOwner, `{"visibility":"public","review":"stale"}`, 409)
+	memory.impact.BlockedCount = 1
+	request("PATCH", source, testOwner, `{"visibility":"public","review":"reviewed"}`, 409)
+	memory.impact.BlockedCount = 0
+	request("PATCH", source, testOwner, `{"visibility":"public","review":"reviewed"}`, 200)
+	request("DELETE", source, testOwner, "", 409)
+	request("DELETE", source, testOwner, `{"destinationFolderId":"`+testFolder+`","expectedVisibility":"public","review":"reviewed"}`, 400)
+	request("DELETE", source, testOwner, `{"destinationFolderId":"`+destination+`","expectedVisibility":"private","review":"reviewed"}`, 409)
+	request("DELETE", source, testOwner, `{"destinationFolderId":"`+destination+`","expectedVisibility":"public","review":"reviewed"}`, 200)
+	request("GET", source+"/impact", testOwner, "", 404)
 }

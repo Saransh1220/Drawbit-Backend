@@ -41,6 +41,7 @@ func (h *Handler) RegisterRoutes(r chi.Router, requireAuth func(http.Handler) ht
 			r.Post("/folders", h.folderWrite)
 			r.With(validPath("folder")).Patch("/folders/{folder}", h.folderWrite)
 			r.With(validPath("folder")).Delete("/folders/{folder}", h.folderDelete)
+			r.With(validPath("folder")).Get("/folders/{folder}/impact", h.folderImpact)
 			r.Get("/members", h.members)
 			r.Get("/activity", h.activity)
 			r.With(validPath("member")).Patch("/members/{member}", h.memberRole)
@@ -189,6 +190,18 @@ func (h *Handler) folderWrite(w http.ResponseWriter, r *http.Request) {
 }
 func (h *Handler) folderDelete(w http.ResponseWriter, r *http.Request) {
 	id := chi.URLParam(r, "folder")
-	err := h.service.DeleteFolder(r.Context(), actor(r), workspace(r), id)
+	var input application.FolderDeleteInput
+	if r.ContentLength != 0 {
+		if err := decode(w, r, &input); err != nil {
+			response.Error(w, err)
+			return
+		}
+	}
+	err := h.service.DeleteFolder(r.Context(), actor(r), workspace(r), id, input)
 	reply(w, map[string]string{"id": id}, err)
+}
+
+func (h *Handler) folderImpact(w http.ResponseWriter, r *http.Request) {
+	impact, err := h.service.FolderImpact(r.Context(), actor(r), workspace(r), chi.URLParam(r, "folder"))
+	reply(w, impact, err)
 }

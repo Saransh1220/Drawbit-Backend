@@ -27,6 +27,8 @@ type Store interface {
 	InsertFolder(context.Context, domain.Folder) (bool, error)
 	UpdateFolder(context.Context, domain.Folder) error
 	DeleteFolder(context.Context, string, string) (bool, error)
+	FolderImpact(context.Context, domain.Folder, string) (domain.FolderImpact, error)
+	ApplyFolderPlacement(context.Context, domain.Folder, domain.Folder, *auth.User, int) error
 	Activity(context.Context, domain.Workspace, *auth.User, string, string, string, string, bool) error
 	Activities(context.Context, string, string, domain.ActivityPosition, int) ([]domain.Activity, error)
 	Members(context.Context, string, string, string, int) ([]domain.Member, error)
@@ -60,6 +62,7 @@ type FolderInput struct {
 	Name       *string `json:"name,omitempty"`
 	Color      *string `json:"color,omitempty"`
 	Visibility *string `json:"visibility,omitempty"`
+	Review     string  `json:"review,omitempty"`
 }
 
 var colorPattern = regexp.MustCompile(`^#[0-9a-fA-F]{6}$`)
@@ -248,7 +251,7 @@ func (s *Service) Update(ctx context.Context, actor, id string, input WorkspaceI
 func (s *Service) SaveFolder(ctx context.Context, actor, id, folderID string, input FolderInput) (out domain.Folder, err error) {
 	creating := folderID == ""
 	if creating {
-		if !ValidID(input.ID) || input.Name == nil || input.Visibility == nil {
+		if !ValidID(input.ID) || input.Name == nil || input.Visibility == nil || input.Review != "" {
 			return out, api.NewBadRequest("Provide a folder UUID, name, and visibility")
 		}
 		folderID = input.ID
@@ -296,10 +299,17 @@ func (s *Service) SaveFolder(ctx context.Context, actor, id, folderID string, in
 				out = existing
 				return nil
 			}
-		} else if err = tx.UpdateFolder(ctx, folder); err != nil {
-			return err
+		} else {
+			if old.Visibility != folder.Visibility {
+				if err := applyFolderPlacement(ctx, tx, user, old, folder, input.Review); err != nil {
+					return err
+				}
+			}
+			if err = tx.UpdateFolder(ctx, folder); err != nil {
+				return err
+			}
 		}
-		shared := folder.Visibility == "public" && (creating || old.Visibility == "public")
+		shared := folder.Visibility == "public"
 		if err = tx.Activity(ctx, ws, user, event, folderID, folder.Name, "folder", shared); err != nil {
 			return err
 		}
@@ -308,11 +318,29 @@ func (s *Service) SaveFolder(ctx context.Context, actor, id, folderID string, in
 	})
 	return out, err
 }
-func (s *Service) DeleteFolder(ctx context.Context, actor, id, folderID string) error {
+func (s *Service) DeleteFolder(ctx context.Context, actor, id, folderID string, input FolderDeleteInput) error {
 	return s.manage(ctx, actor, id, func(tx Store, user *auth.User, ws domain.Workspace) error {
 		folder, err := tx.Folder(ctx, id, folderID)
 		if err != nil {
 			return err
+		}
+		if input.DestinationFolderID != "" {
+			if !ValidID(input.DestinationFolderID) || input.DestinationFolderID == folderID ||
+				(input.ExpectedVisibility != "public" && input.ExpectedVisibility != "private") || input.Review == "" {
+				return api.NewBadRequest("Choose a different destination folder and review its visibility")
+			}
+			destination, err := tx.Folder(ctx, id, input.DestinationFolderID)
+			if err != nil {
+				return err
+			}
+			if destination.Visibility != input.ExpectedVisibility {
+				return folderImpactConflict("The destination visibility changed. Review the destination and try again.")
+			}
+			if err := applyFolderPlacement(ctx, tx, user, folder, destination, input.Review); err != nil {
+				return err
+			}
+		} else if input.Review != "" || input.ExpectedVisibility != "" {
+			return api.NewBadRequest("Provide a destination folder")
 		}
 		deleted, err := tx.DeleteFolder(ctx, id, folderID)
 		if err != nil {
