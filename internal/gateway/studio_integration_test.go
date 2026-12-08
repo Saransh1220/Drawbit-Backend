@@ -185,6 +185,7 @@ func TestStudioAdmissionWithPostgres(t *testing.T) {
 	}
 	createBody["roomId"], createBody["linkSecret"] = secondID, randomSecret()
 	request("POST", rooms, host, origin, createBody, 201)
+	request("POST", room+"/participants", host, origin, nil, 200)
 	admit(second, link, guestSecret, 404)
 	admit(room, link, link, 400)
 	joined := admit(room, link, guestSecret, 200)
@@ -198,6 +199,16 @@ func TestStudioAdmissionWithPostgres(t *testing.T) {
 		if strings.Contains(string(joined), private) {
 			t.Fatal("guest view included source metadata or a secret")
 		}
+	}
+	participants := request("POST", room+"/participants", host, origin, nil, 200)
+	if !strings.Contains(string(participants), "Guest One") {
+		t.Fatal("host could not see admitted participant")
+	}
+	request("POST", room+"/participants", member, origin, nil, 404)
+	request("POST", room+"/participants", "Room "+guestSecret, origin, nil, 401)
+	probe := request("POST", room+"/admission/status", "Room "+guestSecret, origin, nil, 200)
+	if strings.Contains(string(probe), "sealedSnapshot") {
+		t.Fatal("status carried room snapshot")
 	}
 	if retry := admit(room, link, guestSecret, 200); !bytes.Equal(joined, retry) {
 		t.Fatal("join retry changed the admitted participant")

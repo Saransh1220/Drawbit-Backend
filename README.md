@@ -158,7 +158,9 @@ unshared notes and linked note content before encryption.
 | `DELETE /{room}` | Host Bearer token. Ends the room and removes its snapshot and guest grants. |
 | `POST /{room}/join` | `linkSecret`, `guestSecret`, `displayName`. The response contains the participant and opaque room snapshot. |
 | `POST /{room}/admission/resume` | `Authorization: Room <guestSecret>`. Guest grants expire after 15 minutes at most. The source must still be available to the host. |
+| `POST /{room}/admission/status` | The same Room credential, with admission metadata only. |
+| `POST /{room}/participants` | Host Bearer token. Returns active admissions without invite or guest secrets. |
 | `DELETE /{room}/admission` | `Authorization: Room <guestSecret>`. Releases that guest grant. |
 
-Room credentials authorize admission only. Browser join, live transport,
+Room credentials authorize admission to the browser preview. Live transport,
 synchronization, and publishing are separate implementation steps.

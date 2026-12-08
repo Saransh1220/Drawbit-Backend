@@ -49,7 +49,7 @@ type StudioGuestView struct {
 	RoomID         string      `json:"roomId"`
 	Guest          StudioGuest `json:"participant"`
 	IncludesNotes  bool        `json:"includesNotes"`
-	SealedSnapshot string      `json:"sealedSnapshot"`
+	SealedSnapshot string      `json:"sealedSnapshot,omitempty"`
 }
 
 func StudioSecretDigest(secret string) ([32]byte, bool) {

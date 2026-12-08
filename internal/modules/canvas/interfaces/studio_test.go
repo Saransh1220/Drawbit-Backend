@@ -40,7 +40,7 @@ func (s *fakeStudioStore) JoinStudio(_ context.Context, cmd domain.StudioJoin) (
 	s.joined = cmd
 	return domain.StudioGuestView{RoomID: cmd.RoomID}, s.err()
 }
-func (s *fakeStudioStore) ResumeStudio(_ context.Context, id string, digest [32]byte) (domain.StudioGuestView, error) {
+func (s *fakeStudioStore) ResumeStudio(_ context.Context, id string, digest [32]byte, _ bool) (domain.StudioGuestView, error) {
 	s.digest = digest
 	return domain.StudioGuestView{RoomID: id}, s.err()
 }
@@ -125,7 +125,10 @@ func TestStudioRouteBoundaries(t *testing.T) {
 	request("POST", room+"/admission/resume", "Bearer "+guest, origin, nil, 404)
 	request("DELETE", room+"/admission", "Room "+guest, origin, nil, 204)
 	request("DELETE", room+"/admission", "", origin, nil, 404)
+	request("POST", room+"/participants", "Bearer owner", origin, nil, 200)
+	request("POST", room+"/admission/status", "Room "+guest, origin, nil, 200)
 	request("DELETE", room, "Bearer owner", origin, nil, 204)
+	request("POST", root+"/invalid/participants", "Bearer owner", origin, nil, 404)
 	request("DELETE", root+"/invalid", "Bearer owner", origin, nil, 404)
 	store.fail = true
 	create["linkSecret"] = link
@@ -134,6 +137,7 @@ func TestStudioRouteBoundaries(t *testing.T) {
 	request("POST", room+"/rotate-link", "Bearer owner", origin, rotation, 404)
 	request("POST", room+"/admission/resume", "Room "+guest, origin, nil, 404)
 	request("DELETE", room+"/admission", "Room "+guest, origin, nil, 404)
+	request("POST", room+"/participants", "Bearer owner", origin, nil, 404)
 	request("DELETE", room, "Bearer owner", origin, nil, 404)
 
 	disabled := chi.NewRouter()
@@ -143,4 +147,8 @@ func TestStudioRouteBoundaries(t *testing.T) {
 	if w.Code != 404 {
 		t.Fatalf("disabled canvas module exposed guest admission: %d", w.Code)
 	}
+}
+
+func (s *fakeStudioStore) StudioGuests(_ context.Context, _, _ string) ([]domain.StudioGuest, error) {
+	return []domain.StudioGuest{}, s.err()
 }

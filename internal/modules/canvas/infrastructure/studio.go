@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/base64"
 	"errors"
+	"time"
 
 	"github.com/drawbit/backend/internal/modules/canvas/application"
 	"github.com/drawbit/backend/internal/modules/canvas/domain"
@@ -179,12 +180,12 @@ func (r *Repository) JoinStudio(ctx context.Context, cmd domain.StudioJoin) (vie
 	return view, err
 }
 
-func (r *Repository) ResumeStudio(ctx context.Context, room string, digest [32]byte) (view domain.StudioGuestView, err error) {
+func (r *Repository) ResumeStudio(ctx context.Context, room string, digest [32]byte, snapshot bool) (view domain.StudioGuestView, err error) {
 	var ciphertext []byte
-	err = r.pool.QueryRow(ctx, `SELECT s.id::text,g.id::text,g.display_name,g.expires_at,s.includes_notes,s.sealed_snapshot
+	err = r.pool.QueryRow(ctx, `SELECT s.id::text,g.id::text,g.display_name,g.expires_at,s.includes_notes,CASE WHEN $3 THEN s.sealed_snapshot END
 		FROM canvas_studio_rooms s JOIN canvas_studio_guests g ON g.room_id=s.id
 		WHERE s.id=$1 AND g.credential_digest=$2 AND g.expires_at > statement_timestamp()
-		  AND `+studioActive, room, digest[:]).Scan(&view.RoomID, &view.Guest.ID, &view.Guest.Name,
+		  AND `+studioActive, room, digest[:], snapshot).Scan(&view.RoomID, &view.Guest.ID, &view.Guest.Name,
 		&view.Guest.ExpiresAt, &view.IncludesNotes, &ciphertext)
 	if err != nil {
 		return view, studioMissing(err)
@@ -204,4 +205,36 @@ func (r *Repository) CleanupExpiredStudio(ctx context.Context) error {
 		ORDER BY expires_at,id LIMIT 100 FOR UPDATE SKIP LOCKED
 	)`)
 	return err
+}
+
+func (r *Repository) StudioGuests(ctx context.Context, host, room string) ([]domain.StudioGuest, error) {
+	rows, err := r.pool.Query(ctx, `SELECT g.id::text,g.display_name,g.expires_at
+		FROM canvas_studio_rooms s LEFT JOIN canvas_studio_guests g
+		ON g.room_id=s.id AND g.expires_at>statement_timestamp()
+		WHERE s.id=$1 AND s.host_id=$2 AND `+studioActive+` ORDER BY g.expires_at,g.id`, room, host)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	guests := []domain.StudioGuest{}
+	found := false
+	for rows.Next() {
+		found = true
+		var id *string
+		var name *string
+		var expiry *time.Time
+		if err := rows.Scan(&id, &name, &expiry); err != nil {
+			return nil, err
+		}
+		if id != nil {
+			guests = append(guests, domain.StudioGuest{ID: *id, Name: *name, ExpiresAt: *expiry})
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	if !found {
+		return nil, api.NewNotFound("Live session")
+	}
+	return guests, nil
 }

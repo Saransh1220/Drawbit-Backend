@@ -24,8 +24,9 @@ type StudioRepository interface {
 	RotateStudioLink(context.Context, string, string, int, [32]byte) (domain.StudioRoom, error)
 	EndStudio(context.Context, string, string) error
 	JoinStudio(context.Context, domain.StudioJoin) (domain.StudioGuestView, error)
-	ResumeStudio(context.Context, string, [32]byte) (domain.StudioGuestView, error)
+	ResumeStudio(context.Context, string, [32]byte, bool) (domain.StudioGuestView, error)
 	LeaveStudio(context.Context, string, [32]byte) error
+	StudioGuests(context.Context, string, string) ([]domain.StudioGuest, error)
 }
 
 func (h *Handler) RegisterStudioRoutes(r chi.Router, auth func(http.Handler) http.Handler, origins []string, rooms StudioRepository) {
@@ -40,7 +41,9 @@ func (h *Handler) RegisterStudioRoutes(r chi.Router, auth func(http.Handler) htt
 		r.With(h.private, auth).Post("/{room}/rotate-link", h.rotateStudio(rooms))
 		r.With(h.private, auth).Delete("/{room}", h.endStudio(rooms))
 		r.Post("/{room}/join", h.joinStudio(rooms))
-		r.Post("/{room}/admission/resume", h.resumeStudio(rooms))
+		r.Post("/{room}/admission/resume", h.resumeStudio(rooms, true))
+		r.Post("/{room}/admission/status", h.resumeStudio(rooms, false))
+		r.With(h.private, auth).Post("/{room}/participants", h.studioParticipants(rooms))
 		r.Delete("/{room}/admission", h.leaveStudio(rooms))
 	})
 }
@@ -189,13 +192,13 @@ func studioGuestCredentials(w http.ResponseWriter, r *http.Request) (string, [32
 	return room, digest, true
 }
 
-func (h *Handler) resumeStudio(rooms StudioRepository) http.HandlerFunc {
+func (h *Handler) resumeStudio(rooms StudioRepository, snapshot bool) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		room, digest, ok := studioGuestCredentials(w, r)
 		if !ok {
 			return
 		}
-		view, err := rooms.ResumeStudio(r.Context(), room, digest)
+		view, err := rooms.ResumeStudio(r.Context(), room, digest, snapshot)
 		if err != nil {
 			h.failure(w, r, "studio_resume", err)
 			return
@@ -215,5 +218,21 @@ func (h *Handler) leaveStudio(rooms StudioRepository) http.HandlerFunc {
 			return
 		}
 		response.NoContent(w)
+	}
+}
+
+func (h *Handler) studioParticipants(rooms StudioRepository) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		room := chi.URLParam(r, "room")
+		if !studioRoomID(room) {
+			response.Error(w, api.NewNotFound("Live session"))
+			return
+		}
+		guests, err := rooms.StudioGuests(r.Context(), owner(r), room)
+		if err != nil {
+			h.failure(w, r, "studio_participants", err)
+			return
+		}
+		response.OK(w, guests)
 	}
 }
