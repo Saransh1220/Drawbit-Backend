@@ -31,11 +31,13 @@ func (s *fakeStudioStore) CreateStudio(_ context.Context, cmd domain.StudioCreat
 	s.created = cmd
 	return domain.StudioRoom{ID: cmd.ID, LinkGeneration: 1}, s.err()
 }
-func (s *fakeStudioStore) RotateStudioLink(_ context.Context, _, id string, generation int, digest [32]byte) (domain.StudioRoom, error) {
+func (s *fakeStudioStore) RotateStudioLink(_ context.Context, _ domain.StudioManager, id string, generation int, digest [32]byte) (domain.StudioRoom, error) {
 	s.digest = digest
 	return domain.StudioRoom{ID: id, LinkGeneration: generation + 1}, s.err()
 }
-func (s *fakeStudioStore) EndStudio(_ context.Context, _, _ string) error { return s.err() }
+func (s *fakeStudioStore) EndStudio(_ context.Context, _ domain.StudioManager, _ string) error {
+	return s.err()
+}
 func (s *fakeStudioStore) JoinStudio(_ context.Context, cmd domain.StudioJoin) (domain.StudioGuestView, error) {
 	s.joined = cmd
 	return domain.StudioGuestView{RoomID: cmd.RoomID}, s.err()
@@ -149,7 +151,7 @@ func TestStudioRouteBoundaries(t *testing.T) {
 	}
 }
 
-func (s *fakeStudioStore) StudioGuests(_ context.Context, _, _ string) ([]domain.StudioGuest, error) {
+func (s *fakeStudioStore) StudioGuests(_ context.Context, _ domain.StudioManager, _ string) ([]domain.StudioGuest, error) {
 	return []domain.StudioGuest{}, s.err()
 }
 
@@ -158,4 +160,13 @@ func (s *fakeStudioStore) AppendStudioUpdate(_ context.Context, _ string, _ [32]
 }
 func (s *fakeStudioStore) ReadStudioUpdates(_ context.Context, _ string, _ [32]byte, _ int) ([]domain.StudioUpdate, int, error) {
 	return nil, 0, s.err()
+}
+
+func (s *fakeStudioStore) CreateStudioDraft(_ context.Context, cmd domain.StudioCreate) (domain.StudioRoom, error) {
+	s.created = cmd
+	return domain.StudioRoom{ID: cmd.ID, LinkGeneration: 1}, s.err()
+}
+
+func (s *fakeStudioStore) StudioAccountName(_ context.Context, _ string) (string, error) {
+	return "Profile name", s.err()
 }

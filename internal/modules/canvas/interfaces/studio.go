@@ -21,12 +21,14 @@ const studioAdmissionBytes = 2048
 
 type StudioRepository interface {
 	CreateStudio(context.Context, domain.StudioCreate) (domain.StudioRoom, error)
-	RotateStudioLink(context.Context, string, string, int, [32]byte) (domain.StudioRoom, error)
-	EndStudio(context.Context, string, string) error
+	CreateStudioDraft(context.Context, domain.StudioCreate) (domain.StudioRoom, error)
+	StudioAccountName(context.Context, string) (string, error)
+	RotateStudioLink(context.Context, domain.StudioManager, string, int, [32]byte) (domain.StudioRoom, error)
+	EndStudio(context.Context, domain.StudioManager, string) error
 	JoinStudio(context.Context, domain.StudioJoin) (domain.StudioGuestView, error)
 	ResumeStudio(context.Context, string, [32]byte, bool) (domain.StudioGuestView, error)
 	LeaveStudio(context.Context, string, [32]byte) error
-	StudioGuests(context.Context, string, string) ([]domain.StudioGuest, error)
+	StudioGuests(context.Context, domain.StudioManager, string) ([]domain.StudioGuest, error)
 	AppendStudioUpdate(context.Context, string, [32]byte, string, []byte) error
 	ReadStudioUpdates(context.Context, string, [32]byte, int) ([]domain.StudioUpdate, int, error)
 }
@@ -37,17 +39,21 @@ func (h *Handler) RegisterStudioRoutes(r chi.Router, auth func(http.Handler) htt
 	}
 	limiter := middleware.NewIPRateLimiter(5, 20)
 	relay := newStudioRelay(rooms)
+	draftLimit := middleware.NewIPRateLimiter(0.05, 4)
+	manage := studioManagement(auth)
 	r.Route("/live-sessions", func(r chi.Router) {
 		r.Use(studioOrigin(origins))
 		r.Use(limiter.Limit)
 		r.Get("/{room}/socket", relay.connect)
-		r.With(h.private, auth).Post("/", h.createStudio(rooms))
-		r.With(h.private, auth).Post("/{room}/rotate-link", h.rotateStudio(rooms))
-		r.With(h.private, auth).Delete("/{room}", h.endStudio(rooms))
-		r.Post("/{room}/join", h.joinStudio(rooms))
+		r.With(h.private, auth).Post("/", h.createStudio(rooms, false))
+		r.With(draftLimit.Limit).Post("/draft", h.createStudio(rooms, true))
+		r.With(manage).Post("/{room}/rotate-link", h.rotateStudio(rooms))
+		r.With(manage).Delete("/{room}", h.endStudio(rooms))
+		r.Post("/{room}/join", h.joinStudio(rooms, false))
+		r.With(h.private, auth).Post("/{room}/join/account", h.joinStudio(rooms, true))
 		r.Post("/{room}/admission/resume", h.resumeStudio(rooms, true))
 		r.Post("/{room}/admission/status", h.resumeStudio(rooms, false))
-		r.With(h.private, auth).Post("/{room}/participants", h.studioParticipants(rooms))
+		r.With(manage).Post("/{room}/participants", h.studioParticipants(rooms))
 		r.Delete("/{room}/admission", h.leaveStudio(rooms))
 	})
 }
@@ -73,7 +79,7 @@ func studioRoomID(id string) bool {
 	return application.UUID(id) && uuid.MustParse(id).Version() == 4
 }
 
-func (h *Handler) createStudio(rooms StudioRepository) http.HandlerFunc {
+func (h *Handler) createStudio(rooms StudioRepository, draft bool) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		var body struct {
 			RoomID           string  `json:"roomId"`
@@ -81,6 +87,7 @@ func (h *Handler) createStudio(rooms StudioRepository) http.HandlerFunc {
 			WorkspaceID      *string `json:"workspaceId"`
 			ExpectedRevision int64   `json:"expectedRevision"`
 			IncludesNotes    bool    `json:"includesNotes"`
+			HostSecret       string  `json:"hostSecret"`
 			SealedSnapshot   string  `json:"sealedSnapshot"`
 			LinkSecret       string  `json:"linkSecret"`
 		}
@@ -88,10 +95,11 @@ func (h *Handler) createStudio(rooms StudioRepository) http.HandlerFunc {
 			response.Error(w, err)
 			return
 		}
-		if !studioRoomID(body.RoomID) || !application.UUID(body.CanvasID) ||
-			(body.WorkspaceID != nil && !application.UUID(*body.WorkspaceID)) ||
-			body.ExpectedRevision < 1 || body.ExpectedRevision > domain.MaxRevision {
-			response.Error(w, api.NewBadRequest("Expected a room ID and a valid source canvas revision"))
+		if !studioRoomID(body.RoomID) || (draft && (body.CanvasID != "" || body.WorkspaceID != nil || body.ExpectedRevision != 0)) ||
+			(!draft && (!application.UUID(body.CanvasID) || body.HostSecret != "" ||
+				(body.WorkspaceID != nil && !application.UUID(*body.WorkspaceID)) ||
+				body.ExpectedRevision < 1 || body.ExpectedRevision > domain.MaxRevision)) {
+			response.Error(w, api.NewBadRequest("Expected a room ID and matching source details"))
 			return
 		}
 		link, secretOK := domain.StudioSecretDigest(body.LinkSecret)
@@ -100,11 +108,22 @@ func (h *Handler) createStudio(rooms StudioRepository) http.HandlerFunc {
 			response.Error(w, api.NewBadRequest("Expected an encoded invite secret and an encrypted snapshot"))
 			return
 		}
-		made, err := rooms.CreateStudio(r.Context(), domain.StudioCreate{
+		cmd := domain.StudioCreate{
 			ID: body.RoomID, HostID: owner(r),
 			Source:        domain.StudioSource{CanvasID: body.CanvasID, WorkspaceID: body.WorkspaceID, Revision: body.ExpectedRevision},
 			IncludesNotes: body.IncludesNotes, Ciphertext: ciphertext, LinkDigest: link,
-		})
+		}
+		create := rooms.CreateStudio
+		if draft {
+			host, ok := domain.StudioSecretDigest(body.HostSecret)
+			if !ok || host == link {
+				response.Error(w, api.NewBadRequest("Expected a separate host credential"))
+				return
+			}
+			cmd.HostDigest = host[:]
+			create = rooms.CreateStudioDraft
+		}
+		made, err := create(r.Context(), cmd)
 		if err != nil {
 			h.failure(w, r, "studio_create", err)
 			return
@@ -129,7 +148,7 @@ func (h *Handler) rotateStudio(rooms StudioRepository) http.HandlerFunc {
 			response.Error(w, api.NewBadRequest("Expected a room ID, link generation, and new invite secret"))
 			return
 		}
-		result, err := rooms.RotateStudioLink(r.Context(), owner(r), room, body.ExpectedGeneration, digest)
+		result, err := rooms.RotateStudioLink(r.Context(), studioManager(r), room, body.ExpectedGeneration, digest)
 		if err != nil {
 			h.failure(w, r, "studio_rotate", err)
 			return
@@ -145,7 +164,7 @@ func (h *Handler) endStudio(rooms StudioRepository) http.HandlerFunc {
 			response.Error(w, api.NewNotFound("Live session"))
 			return
 		}
-		if err := rooms.EndStudio(r.Context(), owner(r), room); err != nil {
+		if err := rooms.EndStudio(r.Context(), studioManager(r), room); err != nil {
 			h.failure(w, r, "studio_end", err)
 			return
 		}
@@ -153,7 +172,7 @@ func (h *Handler) endStudio(rooms StudioRepository) http.HandlerFunc {
 	}
 }
 
-func (h *Handler) joinStudio(rooms StudioRepository) http.HandlerFunc {
+func (h *Handler) joinStudio(rooms StudioRepository, signedIn bool) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		room := chi.URLParam(r, "room")
 		var body struct {
@@ -166,6 +185,15 @@ func (h *Handler) joinStudio(rooms StudioRepository) http.HandlerFunc {
 			return
 		}
 		name, nameOK := domain.StudioDisplayName(body.DisplayName)
+		if signedIn {
+			var err error
+			name, err = rooms.StudioAccountName(r.Context(), owner(r))
+			if err != nil {
+				h.failure(w, r, "studio_profile", err)
+				return
+			}
+			nameOK = true
+		}
 		link, linkOK := domain.StudioSecretDigest(body.LinkSecret)
 		guest, guestOK := domain.StudioSecretDigest(body.GuestSecret)
 		if !studioRoomID(room) || !linkOK {
@@ -232,11 +260,40 @@ func (h *Handler) studioParticipants(rooms StudioRepository) http.HandlerFunc {
 			response.Error(w, api.NewNotFound("Live session"))
 			return
 		}
-		guests, err := rooms.StudioGuests(r.Context(), owner(r), room)
+		guests, err := rooms.StudioGuests(r.Context(), studioManager(r), room)
 		if err != nil {
 			h.failure(w, r, "studio_participants", err)
 			return
 		}
 		response.OK(w, guests)
 	}
+}
+
+func studioManagement(auth func(http.Handler) http.Handler) func(http.Handler) http.Handler {
+	return func(next http.Handler) http.Handler {
+		signedIn := auth(next)
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if secret, ok := strings.CutPrefix(r.Header.Get("Authorization"), "StudioHost "); ok {
+				if _, valid := domain.StudioSecretDigest(secret); !valid {
+					response.Error(w, api.NewUnauthorized("Invalid studio host credential"))
+					return
+				}
+				next.ServeHTTP(w, r)
+				return
+			}
+			if !strings.HasPrefix(r.Header.Get("Authorization"), "Bearer ") {
+				response.Error(w, api.NewUnauthorized("Studio host authorization required"))
+				return
+			}
+			signedIn.ServeHTTP(w, r)
+		})
+	}
+}
+
+func studioManager(r *http.Request) domain.StudioManager {
+	if secret, ok := strings.CutPrefix(r.Header.Get("Authorization"), "StudioHost "); ok {
+		digest, _ := domain.StudioSecretDigest(secret)
+		return domain.StudioManager{Digest: digest[:]}
+	}
+	return domain.StudioManager{AccountID: owner(r)}
 }

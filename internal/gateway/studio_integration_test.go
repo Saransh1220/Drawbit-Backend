@@ -156,6 +156,34 @@ func TestStudioAdmissionWithPostgres(t *testing.T) {
 		"includesNotes": false, "sealedSnapshot": snapshot, "linkSecret": link,
 	}
 	room, second := rooms+"/"+roomID, rooms+"/"+secondID
+	draftID := uuid.NewString()
+	draftPath := rooms + "/" + draftID
+	draftHost, draftLink, draftGuest := randomSecret(), randomSecret(), randomSecret()
+	draftBody := map[string]any{"roomId": draftID, "includesNotes": false, "sealedSnapshot": snapshot,
+		"linkSecret": draftLink, "hostSecret": draftHost}
+	madeDraft := request("POST", rooms+"/draft", "", origin, draftBody, 201)
+	if retry := request("POST", rooms+"/draft", "", origin, draftBody, 201); !bytes.Equal(madeDraft, retry) {
+		t.Fatal("draft retry allocated a different room")
+	}
+	var hasSource bool
+	if err := pool.QueryRow(ctx, "SELECT source_canvas_id IS NOT NULL OR workspace_id IS NOT NULL OR host_id IS NOT NULL FROM canvas_studio_rooms WHERE id=$1", draftID).Scan(&hasSource); err != nil || hasSource {
+		t.Fatalf("ad hoc room attached to a saved canvas: %v %v", hasSource, err)
+	}
+	draftBody["canvasId"] = canvasID
+	request("POST", rooms+"/draft", "", origin, draftBody, 400)
+	delete(draftBody, "canvasId")
+	exec("UPDATE users SET display_name='Verified account' WHERE id=$1", memberID)
+	withProfile := request("POST", draftPath+"/join/account", member, origin,
+		map[string]string{"linkSecret": draftLink, "guestSecret": draftGuest, "displayName": "Spoofed"}, 200)
+	if !strings.Contains(string(withProfile), "Verified account") || strings.Contains(string(withProfile), "Spoofed") {
+		t.Fatal("account did not use verified profile name")
+	}
+	request("POST", draftPath+"/participants", host, origin, nil, 404)
+	request("POST", draftPath+"/participants", "StudioHost "+draftHost, origin, nil, 200)
+	request("DELETE", draftPath, "StudioHost "+randomSecret(), origin, nil, 404)
+	request("DELETE", draftPath, "StudioHost "+draftHost, origin, nil, 204)
+	request("POST", draftPath+"/admission/status", "Room "+draftGuest, origin, nil, 404)
+	t.Cleanup(func() { cleanupExec("DELETE FROM canvas_studio_rooms WHERE id=$1", draftID) })
 	admit := func(room, link, guest string, expected int) json.RawMessage {
 		t.Helper()
 		return request("POST", room+"/join", "", origin, map[string]string{

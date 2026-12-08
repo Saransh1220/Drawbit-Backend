@@ -18,7 +18,7 @@ import (
 // Recheck the live source at admission and resume. A draft is isolated from
 // later scene revisions, but deleting the source or losing the right to host
 // must stop further access to its room.
-const studioSourceAvailable = `EXISTS (
+const studioSourceAvailable = `(s.host_id IS NULL OR EXISTS (
  SELECT 1 FROM drawings d
  JOIN users u ON u.id = d.user_id
  WHERE d.id = s.source_canvas_id AND d.user_id = s.host_id AND d.deleted_at IS NULL
@@ -28,7 +28,7 @@ const studioSourceAvailable = `EXISTS (
   AND ((d.workspace_id IS NULL AND d.folder_id IS NULL AND d.visibility = 'private')
    OR EXISTS (SELECT 1 FROM workspaces w JOIN folders f ON f.workspace_id = w.id
        WHERE w.id = d.workspace_id AND w.owner_id = s.host_id AND f.id = d.folder_id))
-)`
+))`
 
 const studioActive = `s.ended_at IS NULL AND s.expires_at > statement_timestamp() AND ` + studioSourceAvailable
 
@@ -109,22 +109,22 @@ func (r *Repository) CreateStudio(ctx context.Context, cmd domain.StudioCreate) 
 	return room, err
 }
 
-func (r *Repository) RotateStudioLink(ctx context.Context, actor, room string, generation int, digest [32]byte) (result domain.StudioRoom, err error) {
+func (r *Repository) RotateStudioLink(ctx context.Context, manager domain.StudioManager, room string, generation int, digest [32]byte) (result domain.StudioRoom, err error) {
 	err = r.pool.QueryRow(ctx, `UPDATE canvas_studio_rooms s
 		SET link_digest=$4, link_generation=CASE WHEN link_digest=$4 THEN link_generation ELSE link_generation+1 END
-		WHERE s.id=$2 AND s.host_id=$1 AND `+studioActive+`
+		WHERE s.id=$2 AND (s.host_id=nullif($1,'') OR (s.host_id IS NULL AND s.host_digest=$5)) AND `+studioActive+`
 		  AND (s.link_generation=$3 OR (s.link_generation=$3+1 AND s.link_digest=$4))
-		RETURNING id::text,link_generation,expires_at`, actor, room, generation, digest[:]).
+		RETURNING id::text,link_generation,expires_at`, manager.AccountID, room, generation, digest[:], manager.Digest).
 		Scan(&result.ID, &result.LinkGeneration, &result.ExpiresAt)
 	return result, studioMissing(err)
 }
 
-func (r *Repository) EndStudio(ctx context.Context, actor, room string) error {
+func (r *Repository) EndStudio(ctx context.Context, manager domain.StudioManager, room string) error {
 	return pgx.BeginFunc(ctx, r.pool, func(tx pgx.Tx) error {
 		var ended string
 		err := tx.QueryRow(ctx, `UPDATE canvas_studio_rooms
 			SET ended_at=coalesce(ended_at,statement_timestamp()),sealed_snapshot=NULL,link_digest=NULL,sync_sequence=0,sync_bytes=0
-			WHERE host_id=$1 AND id=$2 RETURNING id::text`, actor, room).Scan(&ended)
+			WHERE id=$2 AND (host_id=nullif($1,'') OR (host_id IS NULL AND host_digest=$3)) RETURNING id::text`, manager.AccountID, room, manager.Digest).Scan(&ended)
 		if err != nil {
 			return studioMissing(err)
 		}
@@ -210,11 +210,11 @@ func (r *Repository) CleanupExpiredStudio(ctx context.Context) error {
 	return err
 }
 
-func (r *Repository) StudioGuests(ctx context.Context, host, room string) ([]domain.StudioGuest, error) {
+func (r *Repository) StudioGuests(ctx context.Context, manager domain.StudioManager, room string) ([]domain.StudioGuest, error) {
 	rows, err := r.pool.Query(ctx, `SELECT g.id::text,g.display_name,g.expires_at
 		FROM canvas_studio_rooms s LEFT JOIN canvas_studio_guests g
 		ON g.room_id=s.id AND g.expires_at>statement_timestamp()
-		WHERE s.id=$1 AND s.host_id=$2 AND `+studioActive+` ORDER BY g.expires_at,g.id`, room, host)
+		WHERE s.id=$1 AND (s.host_id=nullif($2,'') OR (s.host_id IS NULL AND s.host_digest=$3)) AND `+studioActive+` ORDER BY g.expires_at,g.id`, room, manager.AccountID, manager.Digest)
 	if err != nil {
 		return nil, err
 	}
@@ -240,4 +240,59 @@ func (r *Repository) StudioGuests(ctx context.Context, host, room string) ([]dom
 		return nil, api.NewNotFound("Live session")
 	}
 	return guests, nil
+}
+
+func (r *Repository) CreateStudioDraft(ctx context.Context, cmd domain.StudioCreate) (room domain.StudioRoom, err error) {
+	err = pgx.BeginFunc(ctx, r.pool, func(tx pgx.Tx) error {
+		// Serialize the bounded allocation of anonymous room storage.
+		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(447210713)`); err != nil {
+			return err
+		}
+		var cipher, link []byte
+		var includesNotes bool
+		err := tx.QueryRow(ctx, `SELECT s.id::text,s.link_generation,s.expires_at,s.sealed_snapshot,s.link_digest,s.includes_notes
+			FROM canvas_studio_rooms s WHERE s.id=$1 AND s.host_id IS NULL AND s.host_digest=$2 AND `+studioActive,
+			cmd.ID, cmd.HostDigest).Scan(&room.ID, &room.LinkGeneration, &room.ExpiresAt, &cipher, &link, &includesNotes)
+		if err == nil {
+			if includesNotes != cmd.IncludesNotes || !bytes.Equal(cipher, cmd.Ciphertext) || !bytes.Equal(link, cmd.LinkDigest[:]) {
+				return api.NewConflict("Room creation was already used")
+			}
+			return nil
+		}
+		if !errors.Is(err, pgx.ErrNoRows) {
+			return err
+		}
+		var count int
+		if err = tx.QueryRow(ctx, `SELECT count(*) FROM canvas_studio_rooms
+			WHERE host_id IS NULL AND ended_at IS NULL AND expires_at>statement_timestamp()`).Scan(&count); err != nil {
+			return err
+		}
+		if count >= 100 {
+			return api.NewTooManyRequests("Draft room capacity is currently full")
+		}
+		err = tx.QueryRow(ctx, `INSERT INTO canvas_studio_rooms (id,host_digest,includes_notes,sealed_snapshot,link_digest)
+			VALUES ($1,$2,$3,$4,$5) ON CONFLICT(id) DO NOTHING RETURNING id::text,link_generation,expires_at`,
+			cmd.ID, cmd.HostDigest, cmd.IncludesNotes, cmd.Ciphertext, cmd.LinkDigest[:]).Scan(&room.ID, &room.LinkGeneration, &room.ExpiresAt)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return api.NewConflict("Room ID is unavailable")
+		}
+		return err
+	})
+	return room, err
+}
+
+func (r *Repository) StudioAccountName(ctx context.Context, account string) (string, error) {
+	user, err := r.ReadCanvasAccount(ctx, account)
+	if err != nil {
+		return "", studioMissing(err)
+	}
+	if user.IsAnonymous {
+		return "", api.NewUnauthorized("Use a guest display name")
+	}
+	if user.DisplayName != nil {
+		if name, ok := domain.StudioDisplayName(*user.DisplayName); ok {
+			return name, nil
+		}
+	}
+	return "Drawbit member", nil
 }

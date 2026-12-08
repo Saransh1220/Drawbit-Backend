@@ -136,31 +136,37 @@ rules, so entries that require the canvas to be present will become hidden.
 
 ## Live Studio room admission
 
-Normal canvas opens stay on the canvas APIs. The room API creates an isolated,
-short-lived working copy from a host-owned, encrypted canvas. A host needs
-current Plus access and must be the workspace owner for a workspace source.
-Creation checks the source revision. The room expires four hours after creation
-and supports up to 12 active guest grants. Hosts may have five active rooms.
+Opening a workspace canvas uses the canvas APIs. Share → Open Studio starts an
+isolated, short-lived room in the editor. A draft room accepts the current
+encrypted sketch without a saved canvas or an account. For a source-backed room,
+the server checks the source revision, the host's Plus access, and workspace
+ownership when applicable. Rooms expire four hours after creation and support
+up to 12 active participant grants.
 
-An allowed browser origin is required on every room request. The room client
-generates a v4 room UUID, a random 32-byte link secret, and a separate 32-byte
-guest secret. Encode secrets as unpadded base64url. The client retains them across
-retries of the same request. Use a separate browser-managed encryption key and
-keep that key out of the API, logs, and analytics. Encode the sealed snapshot as
-unpadded base64url containing a 12-byte nonce, ciphertext, and a 16-byte tag.
-The server treats the snapshot as opaque. The host editor must filter out any
-unshared notes and linked note content before encryption.
+An allowed browser origin is required on every room request. The client
+generates a v4 room UUID and separate random 32-byte link, guest, and draft-host
+secrets, encoded as unpadded base64url. The draft-host secret stays in the host
+tab. The invite URL fragment carries the link secret and browser-managed
+encryption key. The client keeps the encryption key out of the API, logs, and
+analytics. The sealed snapshot contains a 12-byte nonce, ciphertext, and a
+16-byte tag, encoded as unpadded base64url. The server treats it as opaque.
+The host editor filters unshared notes and linked note content before encryption.
 
 | Method and path under `/api/v1/live-sessions` | Authorization and body |
 | --- | --- |
 | `POST /` | Host Bearer token and `roomId`, `canvasId`, `workspaceId` (or null), `expectedRevision`, `includesNotes`, `sealedSnapshot`, `linkSecret`. |
-| `POST /{room}/rotate-link` | Host Bearer token and `expectedGeneration`, `linkSecret`. Rotating prevents new admission with the old link. Existing guest grants remain valid until they expire, leave, or the room ends. |
-| `DELETE /{room}` | Host Bearer token. Ends the room and removes its snapshot and guest grants. |
-| `POST /{room}/join` | `linkSecret`, `guestSecret`, `displayName`. The response contains the participant and opaque room snapshot. |
-| `POST /{room}/admission/resume` | `Authorization: Room <guestSecret>`. Guest grants expire after 15 minutes at most. The source must still be available to the host. |
+| `POST /draft` | `roomId`, `hostSecret`, `linkSecret`, `includesNotes`, and `sealedSnapshot`. Draft creation has a per-IP rate limit and an active-room limit. |
+| `POST /{room}/rotate-link` | Host authority and `expectedGeneration`, `linkSecret`. The previous link stops admitting new participants. Existing grants remain valid until expiration, departure, or closure. |
+| `DELETE /{room}` | Host authority. Ends the room and removes its snapshot and guest grants. |
+| `POST /{room}/join` | `linkSecret`, `guestSecret`, `displayName`. Returns the participant and opaque room snapshot. |
+| `POST /{room}/join/account` | Participant Bearer token, `linkSecret`, and `guestSecret`. Uses the account profile name. |
+| `POST /{room}/admission/resume` | `Authorization: Room <guestSecret>`. Guest grants expire after 15 minutes at most. A linked source must still be available to the host. |
 | `POST /{room}/admission/status` | The same Room credential, with admission metadata only. |
-| `POST /{room}/participants` | Host Bearer token. Returns active admissions without invite or guest secrets. |
+| `POST /{room}/participants` | Host authority. Returns active admissions without invite or guest secrets. |
 | `DELETE /{room}/admission` | `Authorization: Room <guestSecret>`. Releases that guest grant. |
+
+Host authority uses the host's Bearer token for source-backed rooms and
+`Authorization: StudioHost <hostSecret>` for draft rooms.
 
 The room browser opens a WebSocket at `/api/v1/live-sessions/{room}/socket`
 using an allowed origin. Its first frame presents the guest grant and the last

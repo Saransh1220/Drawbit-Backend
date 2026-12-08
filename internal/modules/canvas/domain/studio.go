@@ -24,7 +24,13 @@ type StudioCreate struct {
 	Source        StudioSource
 	IncludesNotes bool
 	Ciphertext    []byte
+	HostDigest    []byte
 	LinkDigest    [32]byte
+}
+
+type StudioManager struct {
+	AccountID string
+	Digest    []byte
 }
 
 type StudioRoom struct {
