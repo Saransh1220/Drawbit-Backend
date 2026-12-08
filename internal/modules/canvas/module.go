@@ -19,6 +19,7 @@ type Module struct {
 	handler *interfaces.Handler
 	plus    func(http.Handler) http.Handler
 	service *application.Service
+	repo    *infrastructure.Repository
 	logger  *slog.Logger
 }
 
@@ -29,10 +30,11 @@ func NewModule(pool *pgxpool.Pool, cfg config.CryptoConfig, logger *slog.Logger)
 	}
 	repo := infrastructure.NewRepository(pool)
 	var service *application.Service
+
 	if keys != nil {
 		service = application.NewService(repo, keys)
 	}
-	return &Module{handler: interfaces.NewHandler(service, logger), plus: middleware.RequireCanvasPlus(repo), service: service, logger: logger}, nil
+	return &Module{handler: interfaces.NewHandler(service, logger), plus: middleware.RequireCanvasPlus(repo), service: service, repo: repo, logger: logger}, nil
 }
 
 func (m *Module) RunIdleCheckpoints(ctx context.Context) {
@@ -56,6 +58,28 @@ func (m *Module) RunIdleCheckpoints(ctx context.Context) {
 	}
 }
 
-func (m *Module) RegisterRoutes(r chi.Router, auth func(http.Handler) http.Handler) {
+func (m *Module) RegisterRoutes(r chi.Router, auth func(http.Handler) http.Handler, origins []string) {
 	m.handler.RegisterRoutes(r, auth, m.plus)
+	m.handler.RegisterStudioRoutes(r, auth, origins, m.repo)
+}
+
+func (m *Module) RunStudioCleanup(ctx context.Context) {
+	if m.service == nil {
+		return
+	}
+	ticker := time.NewTicker(time.Minute)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			batch, cancel := context.WithTimeout(ctx, 5*time.Second)
+			err := m.repo.CleanupExpiredStudio(batch)
+			cancel()
+			if err != nil && ctx.Err() == nil {
+				m.logger.Warn("expired live session cleanup failed")
+			}
+		}
+	}
 }

@@ -87,7 +87,7 @@ func NewRouter(deps RouterDeps) http.Handler {
 		deps.BillingHandler.RegisterRoutes(v1, authMiddleware.RequireAuth)
 
 		if deps.CanvasModule != nil {
-			deps.CanvasModule.RegisterRoutes(v1, authMiddleware.RequireAuth)
+			deps.CanvasModule.RegisterRoutes(v1, authMiddleware.RequireAuth, deps.Config.CORS.AllowedOrigins)
 		}
 		if deps.WorkspaceModule != nil {
 			deps.WorkspaceModule.RegisterRoutes(v1, authMiddleware.RequireAuth)

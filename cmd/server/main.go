@@ -65,6 +65,7 @@ func main() {
 	checkpointContext, stopCheckpoints := context.WithCancel(ctx)
 	defer stopCheckpoints()
 	go canvasModule.RunIdleCheckpoints(checkpointContext)
+	go canvasModule.RunStudioCleanup(checkpointContext)
 	router := gateway.NewRouter(gateway.RouterDeps{
 		Config:          cfg,
 		Logger:          logger,

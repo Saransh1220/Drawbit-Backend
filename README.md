@@ -133,3 +133,32 @@ pagination cursor was removed. Trash cleanup permanently removes the canvas and
 its version history, including recovery checkpoints. Workspace audit entries
 remain stored. Their visibility still follows the workspace activity access
 rules, so entries that require the canvas to be present will become hidden.
+
+## Live Studio room admission
+
+Normal canvas opens stay on the canvas APIs. The room API creates an isolated,
+short-lived working copy from a host-owned, encrypted canvas. A host needs
+current Plus access and must be the workspace owner for a workspace source.
+Creation checks the source revision. The room expires four hours after creation
+and supports up to 12 active guest grants. Hosts may have five active rooms.
+
+An allowed browser origin is required on every room request. The room client
+generates a v4 room UUID, a random 32-byte link secret, and a separate 32-byte
+guest secret. Encode secrets as unpadded base64url. The client retains them across
+retries of the same request. Use a separate browser-managed encryption key and
+keep that key out of the API, logs, and analytics. Encode the sealed snapshot as
+unpadded base64url containing a 12-byte nonce, ciphertext, and a 16-byte tag.
+The server treats the snapshot as opaque. The host editor must filter out any
+unshared notes and linked note content before encryption.
+
+| Method and path under `/api/v1/live-sessions` | Authorization and body |
+| --- | --- |
+| `POST /` | Host Bearer token and `roomId`, `canvasId`, `workspaceId` (or null), `expectedRevision`, `includesNotes`, `sealedSnapshot`, `linkSecret`. |
+| `POST /{room}/rotate-link` | Host Bearer token and `expectedGeneration`, `linkSecret`. Rotating prevents new admission with the old link. Existing guest grants remain valid until they expire, leave, or the room ends. |
+| `DELETE /{room}` | Host Bearer token. Ends the room and removes its snapshot and guest grants. |
+| `POST /{room}/join` | `linkSecret`, `guestSecret`, `displayName`. The response contains the participant and opaque room snapshot. |
+| `POST /{room}/admission/resume` | `Authorization: Room <guestSecret>`. Guest grants expire after 15 minutes at most. The source must still be available to the host. |
+| `DELETE /{room}/admission` | `Authorization: Room <guestSecret>`. Releases that guest grant. |
+
+Room credentials authorize admission only. Browser join, live transport,
+synchronization, and publishing are separate implementation steps.

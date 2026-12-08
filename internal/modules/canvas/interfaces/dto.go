@@ -63,15 +63,19 @@ func toCanvas(m domain.Metadata) canvasDTO {
 }
 
 func decodeBody(w http.ResponseWriter, r *http.Request, dst any) error {
+	return decodeBoundedBody(w, r, dst, application.MaxRequestBytes)
+}
+
+func decodeBoundedBody(w http.ResponseWriter, r *http.Request, dst any, maxBytes int) error {
 	media, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
 	if err != nil || media != "application/json" {
 		return &appErrors.AppError{Code: "UNSUPPORTED_MEDIA_TYPE", Message: "Expected application/json", HTTPStatus: http.StatusUnsupportedMediaType}
 	}
-	r.Body = http.MaxBytesReader(w, r.Body, application.MaxRequestBytes)
+	r.Body = http.MaxBytesReader(w, r.Body, int64(maxBytes))
 	body, err := io.ReadAll(r.Body)
 	var tooLarge *http.MaxBytesError
 	if errors.As(err, &tooLarge) {
-		return application.PayloadTooLarge(application.MaxRequestBytes)
+		return application.PayloadTooLarge(maxBytes)
 	}
 	body = bytes.TrimSpace(body)
 	if err != nil || len(body) == 0 || body[0] != '{' || !json.Valid(body) || !utf8.Valid(body) {

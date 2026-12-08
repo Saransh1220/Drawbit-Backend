@@ -1,0 +1,260 @@
+package gateway
+
+import (
+	"bytes"
+	"context"
+	"crypto/aes"
+	"crypto/cipher"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/json"
+	"fmt"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"strings"
+	"sync/atomic"
+	"testing"
+
+	"github.com/drawbit/backend/internal/modules/auth"
+	authDomain "github.com/drawbit/backend/internal/modules/auth/domain"
+	"github.com/drawbit/backend/internal/modules/billing"
+	"github.com/drawbit/backend/internal/modules/canvas"
+	canvasDomain "github.com/drawbit/backend/internal/modules/canvas/domain"
+	canvasRepo "github.com/drawbit/backend/internal/modules/canvas/infrastructure"
+	"github.com/drawbit/backend/internal/modules/workspace"
+	"github.com/drawbit/backend/internal/shared/config"
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgxpool"
+)
+
+func TestStudioAdmissionWithPostgres(t *testing.T) {
+	if testing.Short() || os.Getenv("DRAWBIT_TEST_DATABASE_URL") == "" {
+		t.Skip("requires a migrated PostgreSQL test database")
+	}
+	ctx := t.Context()
+	pool, err := pgxpool.New(ctx, os.Getenv("DRAWBIT_TEST_DATABASE_URL"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(pool.Close)
+	cfg, err := config.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	const origin = "http://localhost:3001"
+	cfg.CORS.AllowedOrigins = []string{origin}
+	cfg.Crypto = config.CryptoConfig{CanvasEnabled: true, AtRestKeyID: "studio-test",
+		AtRestKeyBase64: base64.StdEncoding.EncodeToString(make([]byte, 32))}
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	accounts := auth.NewModule(pool, cfg, logger)
+	canvases, err := canvas.NewModule(pool, cfg.Crypto, logger)
+	if err != nil {
+		t.Fatal(err)
+	}
+	router := NewRouter(RouterDeps{Config: cfg, Logger: logger, DBPool: pool, AuthModule: accounts,
+		BillingHandler: billing.NewModule(pool, cfg), CanvasModule: canvases, WorkspaceModule: workspace.NewModule(pool)})
+	exec := func(sql string, values ...any) {
+		t.Helper()
+		if _, err := pool.Exec(ctx, sql, values...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var requestNumber atomic.Uint32
+	request := func(method, path, authorization, origin string, body any, expected int) json.RawMessage {
+		t.Helper()
+		data, err := json.Marshal(body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req := httptest.NewRequest(method, "/api/v1"+path, bytes.NewReader(data))
+		req.RemoteAddr = fmt.Sprintf("[2001:db8::%x]:1234", requestNumber.Add(1))
+		req.Header.Set("Content-Type", "application/json")
+		if origin != "" {
+			req.Header.Set("Origin", origin)
+		}
+		if authorization != "" {
+			req.Header.Set("Authorization", authorization)
+		}
+		out := httptest.NewRecorder()
+		router.ServeHTTP(out, req)
+		if out.Code != expected {
+			t.Fatalf("%s %s: got %d want %d (%s)", method, path, out.Code, expected, out.Body.String())
+		}
+		var envelope struct{ Data json.RawMessage }
+		if expected != http.StatusNoContent {
+			if err := json.Unmarshal(out.Body.Bytes(), &envelope); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if strings.HasPrefix(path, "/live-sessions") && (out.Header().Get("Cache-Control") != "no-store" ||
+			out.Header().Get("Referrer-Policy") != "no-referrer") {
+			t.Fatal("room response was missing privacy headers")
+		}
+		return envelope.Data
+	}
+	cleanupExec := func(sql string, values ...any) {
+		t.Helper()
+		if _, err := pool.Exec(context.Background(), sql, values...); err != nil {
+			t.Error(err)
+		}
+	}
+	account := func(anonymous bool) (string, string) {
+		t.Helper()
+		id := uuid.NewString()
+		exec("INSERT INTO users (id,subscription_tier,subscription_status,is_anonymous) VALUES ($1,'Plus','active',$2)", id, anonymous)
+		t.Cleanup(func() {
+			cleanupExec("DELETE FROM drawings WHERE user_id=$1", id)
+			cleanupExec("DELETE FROM users WHERE id=$1", id)
+		})
+		jwt, _, err := accounts.TokenService.GenerateAccessToken(&authDomain.User{ID: id, IsAnonymous: anonymous})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return id, "Bearer " + jwt
+	}
+	owner, host := account(false)
+	memberID, member := account(false)
+	_, anonymous := account(true)
+	workspaceID, folderID, canvasID := uuid.NewString(), uuid.NewString(), uuid.NewString()
+	exec("INSERT INTO workspaces (id,name,owner_id) VALUES ($1,'Studio fixture',$2)", workspaceID, owner)
+	t.Cleanup(func() {
+		cleanupExec("DELETE FROM drawings WHERE workspace_id=$1", workspaceID)
+		cleanupExec("DELETE FROM workspaces WHERE id=$1", workspaceID)
+	})
+	exec("INSERT INTO workspace_members (workspace_id,user_id,role) VALUES ($1,$2,'member')", workspaceID, memberID)
+	exec("INSERT INTO folders (id,workspace_id,name,visibility,created_by) VALUES ($1,$2,'General','public',$3)", folderID, workspaceID, owner)
+	workspaceCanvasPath := "/canvases/workspaces/" + workspaceID
+	scene := map[string]any{"version": 1, "elements": []any{}, "notes": []any{map[string]string{"id": "private", "text": "Source-only note"}}}
+	request("POST", workspaceCanvasPath, host, origin, map[string]any{
+		"id": canvasID, "title": "Source-only title", "workspaceId": workspaceID, "folderId": folderID,
+		"mutationId": uuid.NewString(), "payload": scene,
+	}, 201)
+	const rooms = "/live-sessions"
+	randomSecret := func() string {
+		return base64.RawURLEncoding.EncodeToString(randomBytes(32))
+	}
+	roomID, secondID := uuid.NewString(), uuid.NewString()
+	link, guestSecret, replacement := randomSecret(), randomSecret(), randomSecret()
+	block, err := aes.NewCipher(randomBytes(32))
+	if err != nil {
+		t.Fatal(err)
+	}
+	aead, err := cipher.NewGCM(block)
+	if err != nil {
+		t.Fatal(err)
+	}
+	nonce := randomBytes(aead.NonceSize())
+	plain := []byte("Room-only snapshot")
+	opaque := aead.Seal(bytes.Clone(nonce), nonce, plain, []byte(roomID))
+	snapshot := base64.RawURLEncoding.EncodeToString(opaque)
+	createBody := map[string]any{
+		"roomId": roomID, "canvasId": canvasID, "workspaceId": workspaceID, "expectedRevision": 1,
+		"includesNotes": false, "sealedSnapshot": snapshot, "linkSecret": link,
+	}
+	room, second := rooms+"/"+roomID, rooms+"/"+secondID
+	admit := func(room, link, guest string, expected int) json.RawMessage {
+		t.Helper()
+		return request("POST", room+"/join", "", origin, map[string]string{
+			"linkSecret": link, "guestSecret": guest, "displayName": " Guest One ",
+		}, expected)
+	}
+	request("POST", rooms, "", origin, createBody, 401)
+	request("POST", rooms, anonymous, origin, createBody, 404)
+	request("POST", rooms, member, origin, createBody, 404)
+	request("POST", rooms, host, "http://localhost:3002", createBody, 403)
+	createBody["expectedRevision"] = 2
+	request("POST", rooms, host, origin, createBody, 409)
+	createBody["expectedRevision"] = 1
+	first := request("POST", rooms, host, origin, createBody, 201)
+	if retry := request("POST", rooms, host, origin, createBody, 201); !bytes.Equal(first, retry) {
+		t.Fatal("room creation retry changed the response")
+	}
+	var storedDigest, storedSnapshot []byte
+	if err := pool.QueryRow(ctx, "SELECT link_digest,sealed_snapshot FROM canvas_studio_rooms WHERE id=$1", roomID).
+		Scan(&storedDigest, &storedSnapshot); err != nil {
+		t.Fatal(err)
+	}
+	linkRaw, _ := base64.RawURLEncoding.DecodeString(link)
+	wantDigest := sha256.Sum256(linkRaw)
+	if !bytes.Equal(wantDigest[:], storedDigest) || !bytes.Equal(opaque, storedSnapshot) || strings.Contains(string(first), link) {
+		t.Fatal("storage or creation response exposed unexpected credentials or snapshot data")
+	}
+	createBody["roomId"], createBody["linkSecret"] = secondID, randomSecret()
+	request("POST", rooms, host, origin, createBody, 201)
+	admit(second, link, guestSecret, 404)
+	admit(room, link, link, 400)
+	joined := admit(room, link, guestSecret, 200)
+	var view canvasDomain.StudioGuestView
+	if err := json.Unmarshal(joined, &view); err != nil ||
+		view.RoomID != roomID || view.Guest.Name != "Guest One" || view.Guest.ID == "" ||
+		view.SealedSnapshot != snapshot || view.IncludesNotes {
+		t.Fatalf("unexpected guest view: %s (%v)", joined, err)
+	}
+	for _, private := range []string{canvasID, workspaceID, owner, link, guestSecret, "Source-only"} {
+		if strings.Contains(string(joined), private) {
+			t.Fatal("guest view included source metadata or a secret")
+		}
+	}
+	if retry := admit(room, link, guestSecret, 200); !bytes.Equal(joined, retry) {
+		t.Fatal("join retry changed the admitted participant")
+	}
+	request("GET", workspaceCanvasPath+"/"+canvasID, "Room "+guestSecret, origin, nil, 401)
+	request("POST", second+"/admission/resume", "Room "+guestSecret, origin, nil, 404)
+	request("POST", room+"/admission/resume", host, origin, nil, 404)
+	request("DELETE", room, member, origin, nil, 404)
+	exec("UPDATE canvas_studio_guests SET expires_at=statement_timestamp()-interval '1 second' WHERE room_id=$1 AND id=$2", roomID, view.Guest.ID)
+	request("POST", room+"/admission/resume", "Room "+guestSecret, origin, nil, 404)
+	admit(room, link, guestSecret, 200)
+
+	rotate := map[string]any{"expectedGeneration": 1, "linkSecret": replacement}
+	request("POST", room+"/rotate-link", member, origin, rotate, 404)
+	rotated := request("POST", room+"/rotate-link", host, origin, rotate, 200)
+	if continued := request("POST", room+"/rotate-link", host, origin, rotate, 200); !bytes.Equal(rotated, continued) {
+		t.Fatal("link rotation retry changed the result")
+	}
+	request("POST", room+"/rotate-link", host, origin, map[string]any{"expectedGeneration": 1, "linkSecret": randomSecret()}, 404)
+	admit(room, link, randomSecret(), 404)
+	request("POST", room+"/admission/resume", "Room "+guestSecret, origin, nil, 200)
+	request("DELETE", room+"/admission", "Room "+guestSecret, origin, nil, 204)
+	request("POST", room+"/admission/resume", "Room "+guestSecret, origin, nil, 404)
+	activeGuest := randomSecret()
+	admit(room, replacement, activeGuest, 200)
+	for i := 1; i < canvasDomain.StudioGuestsPerRoom; i++ {
+		admit(room, replacement, randomSecret(), 200)
+	}
+	admit(room, replacement, randomSecret(), 429)
+	exec("UPDATE users SET subscription_status='canceled' WHERE id=$1", owner)
+	admit(room, replacement, randomSecret(), 404)
+	request("POST", room+"/admission/resume", "Room "+activeGuest, origin, nil, 404)
+	exec("UPDATE users SET subscription_status='active' WHERE id=$1", owner)
+	exec("UPDATE drawings SET deleted_at=statement_timestamp(),deleted_by=$2 WHERE id=$1", canvasID, owner)
+	request("POST", room+"/admission/resume", "Room "+activeGuest, origin, nil, 404)
+	exec("UPDATE drawings SET deleted_at=NULL,deleted_by=NULL WHERE id=$1", canvasID)
+	request("DELETE", room, host, origin, nil, 204)
+	request("DELETE", room, host, origin, nil, 204)
+	request("POST", room+"/admission/resume", "Room "+activeGuest, origin, nil, 404)
+	admit(room, replacement, randomSecret(), 404)
+	var guestCount int
+	if err := pool.QueryRow(ctx, "SELECT count(*) FROM canvas_studio_guests WHERE room_id=$1", roomID).Scan(&guestCount); err != nil || guestCount != 0 {
+		t.Fatalf("ended room retained %d grants (%v)", guestCount, err)
+	}
+	exec("UPDATE canvas_studio_rooms SET expires_at=statement_timestamp()-interval '1 second', created_at=statement_timestamp()-interval '5 hours' WHERE id=$1", secondID)
+	admit(second, createBody["linkSecret"].(string), randomSecret(), 404)
+	if err := canvasRepo.NewRepository(pool).CleanupExpiredStudio(ctx); err != nil {
+		t.Fatal(err)
+	}
+	var roomCount int
+	if err := pool.QueryRow(ctx, "SELECT count(*) FROM canvas_studio_rooms WHERE id=$1", secondID).Scan(&roomCount); err != nil || roomCount != 0 {
+		t.Fatalf("expired room remained (%d, %v)", roomCount, err)
+	}
+}
+
+func randomBytes(length int) []byte {
+	value := make([]byte, length)
+	rand.Read(value)
+	return value
+}
