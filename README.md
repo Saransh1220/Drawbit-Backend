@@ -162,5 +162,20 @@ unshared notes and linked note content before encryption.
 | `POST /{room}/participants` | Host Bearer token. Returns active admissions without invite or guest secrets. |
 | `DELETE /{room}/admission` | `Authorization: Room <guestSecret>`. Releases that guest grant. |
 
-Room credentials authorize admission to the browser preview. Live transport,
-synchronization, and publishing are separate implementation steps.
+The room browser opens a WebSocket at `/api/v1/live-sessions/{room}/socket`
+using an allowed origin. Its first frame presents the guest grant and the last
+applied sequence. The server checks admission at handshake, before committing
+an update, before replay, and before relaying presence. The guest grant and
+encryption key never go in the socket URL.
+
+Clients seed their Yjs documents from the same encrypted source snapshot.
+Finished edits are sent as encrypted, idempotent updates with room-scoped IDs.
+PostgreSQL assigns an ordered sequence for replay on join or reconnect.
+Presence and in-progress drawing are encrypted messages held only in the
+server process. Clients need to connect to the same process for remote
+cursors. A room can retain up to 16,384 updates or 24 MiB of encrypted
+updates, with a 128 KiB limit per update. The server removes the log when
+the host ends the room or the room expires.
+
+Room edits stay inside Studio. Publishing the room result to the original
+canvas or a new canvas is a separate operation.

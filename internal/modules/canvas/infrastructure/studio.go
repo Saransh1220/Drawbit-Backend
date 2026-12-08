@@ -123,10 +123,13 @@ func (r *Repository) EndStudio(ctx context.Context, actor, room string) error {
 	return pgx.BeginFunc(ctx, r.pool, func(tx pgx.Tx) error {
 		var ended string
 		err := tx.QueryRow(ctx, `UPDATE canvas_studio_rooms
-			SET ended_at=coalesce(ended_at,statement_timestamp()),sealed_snapshot=NULL,link_digest=NULL
+			SET ended_at=coalesce(ended_at,statement_timestamp()),sealed_snapshot=NULL,link_digest=NULL,sync_sequence=0,sync_bytes=0
 			WHERE host_id=$1 AND id=$2 RETURNING id::text`, actor, room).Scan(&ended)
 		if err != nil {
 			return studioMissing(err)
+		}
+		if _, err = tx.Exec(ctx, `DELETE FROM canvas_studio_updates WHERE room_id=$1`, room); err != nil {
+			return err
 		}
 		_, err = tx.Exec(ctx, `DELETE FROM canvas_studio_guests WHERE room_id=$1`, room)
 		return err

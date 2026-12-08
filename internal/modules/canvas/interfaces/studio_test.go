@@ -152,3 +152,10 @@ func TestStudioRouteBoundaries(t *testing.T) {
 func (s *fakeStudioStore) StudioGuests(_ context.Context, _, _ string) ([]domain.StudioGuest, error) {
 	return []domain.StudioGuest{}, s.err()
 }
+
+func (s *fakeStudioStore) AppendStudioUpdate(_ context.Context, _ string, _ [32]byte, _ string, _ []byte) error {
+	return s.err()
+}
+func (s *fakeStudioStore) ReadStudioUpdates(_ context.Context, _ string, _ [32]byte, _ int) ([]domain.StudioUpdate, int, error) {
+	return nil, 0, s.err()
+}

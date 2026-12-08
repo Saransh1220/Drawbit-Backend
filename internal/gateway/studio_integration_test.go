@@ -216,6 +216,25 @@ func TestStudioAdmissionWithPostgres(t *testing.T) {
 	request("GET", workspaceCanvasPath+"/"+canvasID, "Room "+guestSecret, origin, nil, 401)
 	request("POST", second+"/admission/resume", "Room "+guestSecret, origin, nil, 404)
 	request("POST", room+"/admission/resume", host, origin, nil, 404)
+	studioStore := canvasRepo.NewRepository(pool)
+	guestDigest, _ := canvasDomain.StudioSecretDigest(guestSecret)
+	updateID := uuid.NewString()
+	if err := studioStore.AppendStudioUpdate(ctx, roomID, guestDigest, updateID, opaque); err != nil {
+		t.Fatal(err)
+	}
+	if err := studioStore.AppendStudioUpdate(ctx, roomID, guestDigest, updateID, opaque); err != nil {
+		t.Fatal(err)
+	}
+	if err := studioStore.AppendStudioUpdate(ctx, roomID, guestDigest, updateID, randomBytes(29)); err == nil {
+		t.Fatal("changed replay was accepted")
+	}
+	updates, latest, err := studioStore.ReadStudioUpdates(ctx, roomID, guestDigest, 0)
+	if err != nil || latest != 1 || len(updates) != 1 || updates[0].ID != updateID || !bytes.Equal(opaque, updates[0].Ciphertext) {
+		t.Fatalf("durable studio log inconsistent: %+v %d %v", updates, latest, err)
+	}
+	if _, _, err := studioStore.ReadStudioUpdates(ctx, secondID, guestDigest, 0); err == nil {
+		t.Fatal("room replay crossed rooms")
+	}
 	request("DELETE", room, member, origin, nil, 404)
 	exec("UPDATE canvas_studio_guests SET expires_at=statement_timestamp()-interval '1 second' WHERE room_id=$1 AND id=$2", roomID, view.Guest.ID)
 	request("POST", room+"/admission/resume", "Room "+guestSecret, origin, nil, 404)
@@ -249,6 +268,10 @@ func TestStudioAdmissionWithPostgres(t *testing.T) {
 	request("DELETE", room, host, origin, nil, 204)
 	request("POST", room+"/admission/resume", "Room "+activeGuest, origin, nil, 404)
 	admit(room, replacement, randomSecret(), 404)
+	var storedChanges int
+	if err := pool.QueryRow(ctx, "SELECT count(*) FROM canvas_studio_updates WHERE room_id=$1", roomID).Scan(&storedChanges); err != nil || storedChanges != 0 {
+		t.Fatalf("ended room retained encrypted changes: %d %v", storedChanges, err)
+	}
 	var guestCount int
 	if err := pool.QueryRow(ctx, "SELECT count(*) FROM canvas_studio_guests WHERE room_id=$1", roomID).Scan(&guestCount); err != nil || guestCount != 0 {
 		t.Fatalf("ended room retained %d grants (%v)", guestCount, err)

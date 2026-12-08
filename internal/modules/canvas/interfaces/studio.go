@@ -27,6 +27,8 @@ type StudioRepository interface {
 	ResumeStudio(context.Context, string, [32]byte, bool) (domain.StudioGuestView, error)
 	LeaveStudio(context.Context, string, [32]byte) error
 	StudioGuests(context.Context, string, string) ([]domain.StudioGuest, error)
+	AppendStudioUpdate(context.Context, string, [32]byte, string, []byte) error
+	ReadStudioUpdates(context.Context, string, [32]byte, int) ([]domain.StudioUpdate, int, error)
 }
 
 func (h *Handler) RegisterStudioRoutes(r chi.Router, auth func(http.Handler) http.Handler, origins []string, rooms StudioRepository) {
@@ -34,9 +36,11 @@ func (h *Handler) RegisterStudioRoutes(r chi.Router, auth func(http.Handler) htt
 		return
 	}
 	limiter := middleware.NewIPRateLimiter(5, 20)
+	relay := newStudioRelay(rooms)
 	r.Route("/live-sessions", func(r chi.Router) {
 		r.Use(studioOrigin(origins))
 		r.Use(limiter.Limit)
+		r.Get("/{room}/socket", relay.connect)
 		r.With(h.private, auth).Post("/", h.createStudio(rooms))
 		r.With(h.private, auth).Post("/{room}/rotate-link", h.rotateStudio(rooms))
 		r.With(h.private, auth).Delete("/{room}", h.endStudio(rooms))
