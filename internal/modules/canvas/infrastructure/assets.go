@@ -51,14 +51,7 @@ func (r *Repository) CanAccessPersonalAsset(ctx context.Context, owner, canvasID
 
 func (r *Repository) CanWriteTeamAsset(ctx context.Context, actor, workspaceID, canvasID string) (bool, error) {
 	var ok bool
-	err := r.pool.QueryRow(ctx, `
-		SELECT EXISTS (
-			SELECT 1 FROM drawings d
-			JOIN workspace_members m ON m.workspace_id = d.workspace_id AND m.user_id = $1 AND m.status = 'active'
-			JOIN workspace_folders f ON f.id = d.folder_id AND f.workspace_id = d.workspace_id
-			WHERE d.id = $3 AND d.workspace_id = $2 AND d.deleted_at IS NULL
-				AND (d.user_id = $1 OR (d.visibility = 'public' AND f.visibility = 'public'))
-		)`, actor, workspaceID, canvasID).Scan(&ok)
+	err := r.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1`+teamCanvas+` AND d.id = $3)`, actor, workspaceID, canvasID).Scan(&ok)
 	return ok, err
 }
 
