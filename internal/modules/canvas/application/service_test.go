@@ -88,6 +88,7 @@ func TestSceneValidation(t *testing.T) {
 type canvasMemory struct {
 	TeamRepository
 	TeamWriteTransaction
+	AssetRepository
 	account      *auth.User
 	row          domain.Drawing
 	versions     []domain.Version

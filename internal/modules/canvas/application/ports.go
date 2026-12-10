@@ -10,6 +10,7 @@ import (
 
 type Repository interface {
 	TeamRepository
+	AssetRepository
 	Open(context.Context, string, string) (domain.Drawing, error)
 	List(context.Context, string, domain.PageQuery) ([]domain.Metadata, error)
 	History(context.Context, string, string, string, string, int) ([]domain.Version, error)
@@ -22,6 +23,15 @@ type TeamRepository interface {
 	OpenTeam(context.Context, string, string, string) (domain.TeamMetadata, domain.Drawing, error)
 	ListTeam(context.Context, string, string, string, domain.PageQuery) ([]domain.TeamMetadata, error)
 	TeamHistoryDrawing(context.Context, string, string, string) (domain.Drawing, error)
+}
+
+type AssetRepository interface {
+	UpsertAsset(context.Context, domain.Asset) error
+	ReadAsset(context.Context, string, string) (domain.Asset, error)
+	CountCanvasAssets(context.Context, string) (int, error)
+	CanAccessPersonalAsset(context.Context, string, string) (bool, error)
+	CanWriteTeamAsset(context.Context, string, string, string) (bool, error)
+	CanReadTeamAsset(context.Context, string, string, string) (bool, error)
 }
 
 type Transaction interface {
