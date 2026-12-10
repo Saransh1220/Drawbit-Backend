@@ -1,5 +1,5 @@
 CREATE TABLE IF NOT EXISTS canvas_assets (
-    canvas_id uuid NOT NULL REFERENCES drawings(id) ON DELETE CASCADE,
+    canvas_id VARCHAR(64) NOT NULL REFERENCES drawings(id) ON DELETE CASCADE,
     file_id text NOT NULL CHECK (file_id ~ '^[0-9a-f]{64}$'),
     mime_type text NOT NULL,
     byte_size integer NOT NULL CHECK (byte_size > 0 AND byte_size <= 4194304),
