@@ -90,6 +90,9 @@ func (s *Service) CreateTeam(ctx context.Context, actor, workspace string, cmd C
 		d := domain.Drawing{Metadata: domain.Metadata{ID: cmd.CanvasID, OwnerID: owner, CreatorID: actor,
 			Title: cmd.Title, Revision: 1, CreatorName: name, EditorName: name},
 			WorkspaceID: &workspace, FolderID: &folder, Visibility: visibility, PayloadRevision: 1, EncryptionMode: "rest"}
+		if err := requireCanvasAssets(ctx, tx, d.ID, cmd.Payload); err != nil {
+			return err
+		}
 		if err := s.seal(&d, "create", actor, input, cmd.Mutation); err != nil {
 			return err
 		}
@@ -189,6 +192,9 @@ func (s *Service) SaveTeam(ctx context.Context, actor, workspace string, cmd Sav
 			d.Revision++
 			d.PayloadRevision = d.Revision
 			d.EditorName = name
+			if err := requireCanvasAssets(ctx, tx, d.ID, cmd.Payload); err != nil {
+				return err
+			}
 			if err := s.seal(&d, "save", actor, input, cmd.Mutation); err != nil {
 				return err
 			}

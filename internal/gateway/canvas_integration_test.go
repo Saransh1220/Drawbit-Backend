@@ -3,15 +3,20 @@ package gateway
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"image"
+	"image/png"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"os"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -28,6 +33,34 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
+
+type canvasAssetStore struct {
+	mu      sync.Mutex
+	objects map[string][]byte
+}
+
+func (s *canvasAssetStore) PutObject(_ context.Context, key string, data []byte, _ string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.objects[key] = bytes.Clone(data)
+	return nil
+}
+
+func (s *canvasAssetStore) GetObject(_ context.Context, key string) ([]byte, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if data, ok := s.objects[key]; ok {
+		return bytes.Clone(data), nil
+	}
+	return nil, fmt.Errorf("object is missing")
+}
+
+func (s *canvasAssetStore) DeleteObject(_ context.Context, key string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(s.objects, key)
+	return nil
+}
 
 type canvasTestResponse struct {
 	Error struct {
@@ -72,6 +105,8 @@ func TestPersonalCanvasHTTPWithPostgres(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	assetStore := &canvasAssetStore{objects: make(map[string][]byte)}
+	canvasModule.SetObjectStore(assetStore)
 	deps := RouterDeps{Config: cfg, Logger: logger, DBPool: pool, AuthModule: authModule,
 		BillingHandler: billing.NewModule(pool, cfg), CanvasModule: canvasModule, WorkspaceModule: workspace.NewModule(pool)}
 	router := NewRouter(deps)
@@ -182,6 +217,56 @@ func TestPersonalCanvasHTTPWithPostgres(t *testing.T) {
 		t.Fatal("another account's canvas appeared in library")
 	}
 
+	t.Run("images survive cloud saves and checkpoint reads", func(t *testing.T) {
+		imageCanvas := uuid.NewString()
+		imageScene := `{"version":1,"elements":[],"notes":[]}`
+		imagePath := "/" + imageCanvas
+		request("POST", "", staleFree, create(imageCanvas, uuid.NewString(), "Image fixture", imageScene), 201, "")
+		var imageBody bytes.Buffer
+		if err := png.Encode(&imageBody, image.NewNRGBA(image.Rect(0, 0, 8, 12))); err != nil {
+			t.Fatal(err)
+		}
+		digest := sha256.Sum256(imageBody.Bytes())
+		file := hex.EncodeToString(digest[:])
+		assetPath := imagePath + "/assets/" + file
+		sceneWithImage := `{"version":1,"elements":[{"id":"image","type":"image","fileId":"` + file + `"}],"notes":[]}`
+		request("PUT", imagePath, staleFree, save(1, uuid.NewString(), sceneWithImage), 424, "CANVAS_ASSET_MISSING")
+		decode(do(router, "PUT", assetPath, staleFree, "image/png", imageBody.String()), 200, "")
+		decode(do(router, "PUT", assetPath, staleFree, "image/png", imageBody.String()), 200, "")
+		decode(do(router, "GET", assetPath, outsider, "", ""), 404, "NOT_FOUND")
+		request("PUT", imagePath, staleFree, save(1, uuid.NewString(), sceneWithImage), 200, "")
+		got := do(router, "GET", assetPath, staleFree, "", "")
+		if got.Code != 200 || !bytes.Equal(got.Body.Bytes(), imageBody.Bytes()) {
+			t.Fatalf("authorized image response: %d", got.Code)
+		}
+		var storageKey string
+		var width, height int
+		err := pool.QueryRow(ctx, "SELECT storage_key,width,height FROM canvas_assets WHERE canvas_id=$1 AND file_id=$2", imageCanvas, file).
+			Scan(&storageKey, &width, &height)
+		if err != nil || width != 8 || height != 12 || storageKey == "" {
+			t.Fatalf("asset metadata %dx%d: %v", width, height, err)
+		}
+		stored, err := assetStore.GetObject(ctx, storageKey)
+		if err != nil || bytes.Equal(stored, imageBody.Bytes()) {
+			t.Fatalf("expected encrypted object: %v", err)
+		}
+		nameBody := `{"name":"Image checkpoint","expectedRevision":2,"mutationId":"` + uuid.NewString() + `"}`
+		checkpoint := request("POST", imagePath+"/versions", staleFree, nameBody, 200, "").Data.Version.ID
+		versionAsset := imagePath + "/versions/" + checkpoint + "/assets/" + file
+		request("DELETE", imagePath+"?expectedRevision=2&mutationId="+uuid.NewString(), staleFree, "", 200, "")
+		decode(do(router, "GET", assetPath, staleFree, "", ""), 404, "NOT_FOUND")
+		recovered := do(router, "GET", versionAsset, staleFree, "", "")
+		if recovered.Code != 200 || !bytes.Equal(recovered.Body.Bytes(), imageBody.Bytes()) {
+			t.Fatalf("checkpoint image did not survive soft delete: %d", recovered.Code)
+		}
+		decode(do(router, "GET", versionAsset, outsider, "", ""), 404, "NOT_FOUND")
+		exec("DELETE FROM drawings WHERE id=$1 AND user_id=$2", imageCanvas, owner)
+		var queued bool
+		err = pool.QueryRow(ctx, "SELECT EXISTS (SELECT 1 FROM canvas_asset_object_cleanup WHERE storage_key=$1 AND eligible_at <= now())", storageKey).Scan(&queued)
+		if err != nil || !queued {
+			t.Fatalf("permanent deletion did not enqueue the object: %v", err)
+		}
+	})
 	var ciphertext, versionCiphertext, versionLabel string
 	if err := pool.QueryRow(ctx, "SELECT d.elements_encrypted, v.elements_encrypted, v.label FROM drawings d JOIN drawing_versions v ON d.id = v.drawing_id WHERE d.id=$1", id).
 		Scan(&ciphertext, &versionCiphertext, &versionLabel); err != nil {
@@ -757,6 +842,24 @@ func TestPersonalCanvasHTTPWithPostgres(t *testing.T) {
 		if created.Data.Canvas.UserID != owner || created.Data.Canvas.CreatedBy != memberID || created.Data.Canvas.FolderID != shared {
 			t.Fatalf("incorrect workspace ownership or creator attribution: %+v", created.Data.Canvas)
 		}
+		var teamImage bytes.Buffer
+		if err := png.Encode(&teamImage, image.NewRGBA(image.Rect(0, 0, 4, 6))); err != nil {
+			t.Fatal(err)
+		}
+		teamDigest := sha256.Sum256(teamImage.Bytes())
+		teamFile := hex.EncodeToString(teamDigest[:])
+		teamAssetPath := teamPath + "/" + publicID + "/assets/" + teamFile
+		decode(do(router, "PUT", teamAssetPath, memberToken, "image/png", teamImage.String()), 200, "")
+		if got := do(router, "GET", teamAssetPath, adminToken, "", ""); got.Code != 200 || !bytes.Equal(got.Body.Bytes(), teamImage.Bytes()) {
+			t.Fatal("second workspace member could not load the shared image")
+		}
+		decode(do(router, "GET", teamAssetPath, outsider, "", ""), 404, "NOT_FOUND")
+		exec("UPDATE folders SET visibility='private' WHERE id=$1", shared)
+		decode(do(router, "GET", teamAssetPath, memberToken, "", ""), 404, "NOT_FOUND")
+		exec("UPDATE folders SET visibility='public' WHERE id=$1", shared)
+		exec("UPDATE users SET subscription_status='canceled' WHERE id=$1", owner)
+		decode(do(router, "PUT", teamAssetPath, memberToken, "image/png", teamImage.String()), 402, "WORKSPACE_PLUS_REQUIRED")
+		exec("UPDATE users SET subscription_status='trialing' WHERE id=$1", owner)
 		memberWrite := save(1, uuid.NewString(), richScene)
 		teamRequest("PUT", teamPath+"/"+publicID, memberToken, memberWrite, 200, "")
 		teamRequest("PUT", teamPath+"/"+publicID, memberToken, memberWrite, 200, "")

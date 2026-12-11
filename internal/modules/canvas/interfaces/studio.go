@@ -45,6 +45,11 @@ func (h *Handler) RegisterStudioRoutes(r chi.Router, auth func(http.Handler) htt
 		r.Use(studioOrigin(origins))
 		r.Use(limiter.Limit)
 		r.Get("/{room}/socket", relay.connect)
+		if assets, ok := rooms.(studioAssetStore); ok {
+			r.With(manage).Put("/{room}/assets/{fileId}", h.putStudioAsset(assets, false))
+			r.Put("/{room}/admission/assets/{fileId}", h.putStudioAsset(assets, true))
+			r.Get("/{room}/assets/{fileId}", h.readStudioAsset(assets))
+		}
 		r.With(h.private, auth).Post("/", h.createStudio(rooms, false))
 		r.With(draftLimit.Limit).Post("/draft", h.createStudio(rooms, true))
 		r.With(manage).Post("/{room}/rotate-link", h.rotateStudio(rooms))

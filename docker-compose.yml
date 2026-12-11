@@ -1,5 +1,3 @@
-version: '3.8'
-
 services:
   postgres:
     image: postgres:16-alpine
@@ -13,6 +11,13 @@ services:
       - "5433:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
+    networks:
+      - drawbit_network
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
 
   redis:
     image: redis:7-alpine
@@ -22,7 +27,52 @@ services:
       - "6379:6379"
     volumes:
       - redis_data:/data
+    networks:
+      - drawbit_network
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: drawbit-api
+    restart: unless-stopped
+    ports:
+      - "${PORT:-8080}:${PORT:-8080}"
+    env_file:
+      - .env
+    environment:
+      PORT: ${PORT:-8080}
+      HOST: 0.0.0.0
+      DATABASE_URL: postgres://postgres:postgres@postgres:5432/drawbit?sslmode=disable
+      REDIS_URL: redis://redis:6379/0
+      R2_ENDPOINT: ${R2_ENDPOINT:-}
+      R2_REGION: ${R2_REGION:-auto}
+      R2_BUCKET: ${R2_BUCKET:-drawbit-storage}
+      R2_ACCESS_KEY_ID: ${R2_ACCESS_KEY_ID:-}
+      R2_SECRET_ACCESS_KEY: ${R2_SECRET_ACCESS_KEY:-}
+      R2_PUBLIC_URL: ${R2_PUBLIC_URL:-}
+      DRAWBIT_CLOUD_CANVAS_ENABLED: ${DRAWBIT_CLOUD_CANVAS_ENABLED:-false}
+      DRAWBIT_AT_REST_KEY_ID: ${DRAWBIT_AT_REST_KEY_ID:-}
+      DRAWBIT_AT_REST_KEY_B64: ${DRAWBIT_AT_REST_KEY_B64:-}
+      DRAWBIT_AT_REST_DECRYPT_KEYS_JSON: ${DRAWBIT_AT_REST_DECRYPT_KEYS_JSON:-}
+      CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-http://localhost:3000,http://localhost:3001}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    networks:
+      - drawbit_network
 
 volumes:
   postgres_data:
   redis_data:
+
+networks:
+  drawbit_network:
+    driver: bridge

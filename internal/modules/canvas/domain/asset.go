@@ -14,6 +14,7 @@ type Asset struct {
 	ByteSize   int
 	Width      int
 	Height     int
+	StorageKey string
 	Ciphertext string
 	KeyID      string
 	CreatedAt  time.Time

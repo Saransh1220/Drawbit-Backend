@@ -8,6 +8,7 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -180,9 +181,37 @@ func TestStudioAdmissionWithPostgres(t *testing.T) {
 	}
 	request("POST", draftPath+"/participants", host, origin, nil, 404)
 	request("POST", draftPath+"/participants", "StudioHost "+draftHost, origin, nil, 200)
+	fileHash := sha256.Sum256([]byte("room image fixture"))
+	fileID := hex.EncodeToString(fileHash[:])
+	sealedImage := randomBytes(128)
+	requestImage := func(method, path, authority string, data []byte, status int) []byte {
+		t.Helper()
+		req := httptest.NewRequest(method, "/api/v1"+path, bytes.NewReader(data))
+		req.RemoteAddr = fmt.Sprintf("[2001:db8::%x]:1234", requestNumber.Add(1))
+		req.Header.Set("Origin", origin)
+		req.Header.Set("Authorization", authority)
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, req)
+		if rec.Code != status || rec.Header().Get("Cache-Control") != "no-store" {
+			t.Fatalf("image request expected %d, got %d", status, rec.Code)
+		}
+		return rec.Body.Bytes()
+	}
+	draftAsset := draftPath + "/assets/" + fileID
+	requestImage("PUT", draftAsset, "StudioHost "+draftHost, sealedImage, 204)
+	image := requestImage("GET", draftAsset, "Room "+draftGuest, nil, 200)
+	if !bytes.Equal(image, sealedImage) {
+		t.Fatal("room image ciphertext changed")
+	}
+	requestImage("GET", draftAsset, "Room "+randomSecret(), nil, 404)
+	guestHash := sha256.Sum256([]byte("guest image fixture"))
+	guestFile := hex.EncodeToString(guestHash[:])
+	requestImage("PUT", draftPath+"/admission/assets/"+guestFile, "Room "+draftGuest, sealedImage, 204)
+	requestImage("GET", draftPath+"/assets/"+guestFile, "Room "+draftGuest, nil, 200)
 	request("DELETE", draftPath, "StudioHost "+randomSecret(), origin, nil, 404)
 	request("DELETE", draftPath, "StudioHost "+draftHost, origin, nil, 204)
 	request("POST", draftPath+"/admission/status", "Room "+draftGuest, origin, nil, 404)
+	requestImage("GET", draftAsset, "Room "+draftGuest, nil, 404)
 	t.Cleanup(func() { cleanupExec("DELETE FROM canvas_studio_rooms WHERE id=$1", draftID) })
 	admit := func(room, link, guest string, expected int) json.RawMessage {
 		t.Helper()

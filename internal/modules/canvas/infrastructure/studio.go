@@ -131,6 +131,9 @@ func (r *Repository) EndStudio(ctx context.Context, manager domain.StudioManager
 		if _, err = tx.Exec(ctx, `DELETE FROM canvas_studio_updates WHERE room_id=$1`, room); err != nil {
 			return err
 		}
+		if _, err = tx.Exec(ctx, `DELETE FROM canvas_studio_assets WHERE room_id=$1`, room); err != nil {
+			return err
+		}
 		_, err = tx.Exec(ctx, `DELETE FROM canvas_studio_guests WHERE room_id=$1`, room)
 		return err
 	})

@@ -351,3 +351,7 @@ func TestLifecycleRollsBackWhenSnapshotFails(t *testing.T) {
 		t.Fatalf("delete after rollback did not succeed: %v", err)
 	}
 }
+
+func (r *canvasMemory) HasCanvasAssets(context.Context, string, []string) (bool, error) {
+	return true, nil
+}

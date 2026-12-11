@@ -26,16 +26,23 @@ type TeamRepository interface {
 }
 
 type AssetRepository interface {
-	UpsertAsset(context.Context, domain.Asset) error
+	ReadAsset(context.Context, string, string) (domain.Asset, error)
+	CanAccessPersonalAsset(context.Context, string, string) (bool, error)
+	CanReadTeamAsset(context.Context, string, string, string) (bool, error)
+	StageAssetObject(context.Context, string) error
+	TransactAsset(context.Context, func(AssetTransaction) error) error
+}
+
+type AssetTransaction interface {
+	Transaction
 	ReadAsset(context.Context, string, string) (domain.Asset, error)
 	CountCanvasAssets(context.Context, string) (int, error)
-	CanAccessPersonalAsset(context.Context, string, string) (bool, error)
-	CanWriteTeamAsset(context.Context, string, string, string) (bool, error)
-	CanReadTeamAsset(context.Context, string, string, string) (bool, error)
+	PublishAsset(context.Context, domain.Asset) error
 }
 
 type Transaction interface {
 	TeamWriteTransaction
+	HasCanvasAssets(context.Context, string, []string) (bool, error)
 	LockAccount(context.Context, string) (*auth.User, error)
 	LockDrawing(context.Context, string, string) (domain.Drawing, error)
 	LockLifecycleDrawing(context.Context, string, string) (domain.Drawing, error)
@@ -62,6 +69,12 @@ type TeamWriteTransaction interface {
 	DeleteTeamDrawing(context.Context, domain.Drawing, int64) (domain.Drawing, error)
 	MoveTeamDrawing(context.Context, domain.Drawing, int64, string) (domain.Drawing, error)
 	SaveTeamDrawing(context.Context, domain.Drawing, int64, string) (domain.Metadata, error)
+}
+
+type ObjectStore interface {
+	PutObject(ctx context.Context, key string, data []byte, contentType string) error
+	GetObject(ctx context.Context, key string) ([]byte, error)
+	DeleteObject(ctx context.Context, key string) error
 }
 
 type Encryption interface {

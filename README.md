@@ -134,6 +134,27 @@ its version history, including recovery checkpoints. Workspace audit entries
 remain stored. Their visibility still follows the workspace activity access
 rules, so entries that require the canvas to be present will become hidden.
 
+## Canvas image storage
+
+Apply migrations through 000018 and configure `R2_ENDPOINT`, `R2_BUCKET`, and the
+two R2 credentials for private object storage. Use an HTTPS endpoint and grant
+the service access to read, write, and delete objects in that bucket. The browser
+uses authenticated Drawbit asset routes and receives the original image after
+authorization and decryption. Existing images stored in PostgreSQL remain
+readable. R2 receives authenticated ciphertext under a unique object key.
+
+Canvas saves confirm image references against the canvas's committed asset rows.
+The UI creates the initial scene first, uploads its files, and commits the full
+scene as the next revision. The save indicator confirms that final revision.
+The asset cleanup queue tracks uploads that never commit and objects from hard
+deletes. Keep both the database and bucket backed up. The R2 down migrations
+guard against removing references while R2-only images still exist.
+
+Studio transports file bytes encrypted with the room key. The backend stores
+these short-lived ciphertexts separately from workspace images, checks each
+participant's grant, and removes the files on room end or expiration. Each room
+supports up to 64 images and 24 MiB of ciphertext, with a 4 MiB image limit.
+
 ## Live Studio room admission
 
 Opening a workspace canvas uses the canvas APIs. Share → Open Studio starts an

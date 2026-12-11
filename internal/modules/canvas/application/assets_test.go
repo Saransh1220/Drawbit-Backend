@@ -6,6 +6,11 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
+	"image"
+	"image/png"
+	"strings"
+
+	auth "github.com/drawbit/backend/internal/modules/auth/domain"
 	"testing"
 
 	"github.com/drawbit/backend/internal/modules/canvas/domain"
@@ -29,7 +34,7 @@ func newAssetMemory() *assetMemory {
 	}
 }
 
-func (m *assetMemory) UpsertAsset(_ context.Context, asset domain.Asset) error {
+func (m *assetMemory) PublishAsset(_ context.Context, asset domain.Asset) error {
 	key := asset.CanvasID + ":" + asset.FileID
 	if _, exists := m.assets[key]; !exists {
 		m.assets[key] = asset
@@ -54,8 +59,19 @@ func (m *assetMemory) CanAccessPersonalAsset(_ context.Context, _, _ string) (bo
 	return m.allowPerson, nil
 }
 
-func (m *assetMemory) CanWriteTeamAsset(_ context.Context, _, _, _ string) (bool, error) {
-	return m.allowTeam, nil
+func (m *assetMemory) StageAssetObject(context.Context, string) error { return nil }
+
+func (m *assetMemory) TransactAsset(_ context.Context, fn func(AssetTransaction) error) error {
+	return fn(m)
+}
+
+func makePNG(t *testing.T, width, height int) []byte {
+	t.Helper()
+	var buffer bytes.Buffer
+	if err := png.Encode(&buffer, image.NewNRGBA(image.Rect(0, 0, width, height))); err != nil {
+		t.Fatal(err)
+	}
+	return buffer.Bytes()
 }
 
 func (m *assetMemory) CanReadTeamAsset(_ context.Context, _, _, _ string) (bool, error) {
@@ -68,7 +84,7 @@ func sha256Hex(data []byte) string {
 }
 
 func TestValidateAssetPayload(t *testing.T) {
-	pngBytes := []byte{137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13}
+	pngBytes := makePNG(t, 320, 240)
 	validID := sha256Hex(pngBytes)
 
 	mime, err := ValidateAssetPayload(validID, pngBytes)
@@ -115,21 +131,60 @@ func testKeyring(t *testing.T) *crypto.Keyring {
 	return keys
 }
 
+type memoryObjectStore struct {
+	objects map[string][]byte
+}
+
+func newMemoryObjectStore() *memoryObjectStore {
+	return &memoryObjectStore{objects: make(map[string][]byte)}
+}
+
+func (s *memoryObjectStore) PutObject(_ context.Context, key string, data []byte, _ string) error {
+	cp := make([]byte, len(data))
+	copy(cp, data)
+	s.objects[key] = cp
+	return nil
+}
+
+func (s *memoryObjectStore) GetObject(_ context.Context, key string) ([]byte, error) {
+	data, ok := s.objects[key]
+	if !ok {
+		return nil, ErrMissing
+	}
+	return data, nil
+}
+
+func (s *memoryObjectStore) DeleteObject(_ context.Context, key string) error {
+	delete(s.objects, key)
+	return nil
+}
+
 func TestUploadAndGetAssetRoundTrip(t *testing.T) {
 	repo := newAssetMemory()
 	keys := testKeyring(t)
+	store := newMemoryObjectStore()
 	service := NewService(repo, keys)
+	service.SetObjectStore(store)
 
 	canvasID := uuid.NewString()
-	pngBytes := []byte{137, 80, 78, 71, 13, 10, 26, 10, 1, 2, 3, 4}
+	repo.account = &auth.User{ID: "user-1", SubscriptionTier: "Plus", SubscriptionStatus: "active"}
+	repo.row.Metadata = domain.Metadata{ID: canvasID, OwnerID: "user-1"}
+	pngBytes := makePNG(t, 320, 240)
 	fileID := sha256Hex(pngBytes)
 
 	uploaded, err := service.UploadAsset(context.Background(), "user-1", "", canvasID, fileID, 320, 240, pngBytes)
 	if err != nil {
 		t.Fatalf("upload failed: %v", err)
 	}
-	if uploaded.MimeType != "image/png" || uploaded.Width != 320 || uploaded.Height != 240 {
+	expectedPrefix := "canvases/" + canvasID + "/assets/" + fileID + "/"
+	if uploaded.MimeType != "image/png" || uploaded.Width != 320 || uploaded.Height != 240 || !strings.HasPrefix(uploaded.StorageKey, expectedPrefix) {
 		t.Fatalf("unexpected asset metadata: %+v", uploaded)
+	}
+	if _, storedInR2 := store.objects[uploaded.StorageKey]; !storedInR2 {
+		t.Fatalf("expected encrypted object in R2 at %s", uploaded.StorageKey)
+	}
+	if uploaded.Ciphertext != "" {
+		t.Fatalf("expected empty database ciphertext when using R2")
 	}
 
 	// Idempotent re-upload should not increment asset count
@@ -153,4 +208,10 @@ func TestUploadAndGetAssetRoundTrip(t *testing.T) {
 	if _, _, err := service.GetAsset(context.Background(), "other-user", "", canvasID, fileID); err == nil {
 		t.Fatal("expected error for unauthorized asset access")
 	}
+
+	// Missing object store returns ASSET_STORAGE_UNAVAILABLE
+	service.SetObjectStore(nil)
+	repo.allowPerson = true
+	_, _, err = service.GetAsset(context.Background(), "user-1", "", canvasID, fileID)
+	codeIs(t, err, "ASSET_STORAGE_UNAVAILABLE")
 }

@@ -13,6 +13,7 @@ import (
 	"github.com/drawbit/backend/internal/shared/config"
 	"github.com/drawbit/backend/internal/shared/database"
 	"github.com/drawbit/backend/internal/shared/redis"
+	"github.com/drawbit/backend/internal/shared/storage"
 )
 
 func main() {
@@ -60,12 +61,22 @@ func main() {
 		logger.Error("Failed to configure cloud canvases", "error", err)
 		os.Exit(1)
 	}
+	r2Client, err := storage.NewR2Client(ctx, cfg.Storage)
+	if err != nil {
+		logger.Error("Failed to configure Cloudflare R2 storage", "error", err)
+		os.Exit(1)
+	}
+	if r2Client != nil {
+		canvasModule.SetObjectStore(r2Client)
+		logger.Info("Cloudflare R2 object storage enabled", "bucket", cfg.Storage.Bucket)
+	}
 
 	// 6. Build HTTP Router
 	checkpointContext, stopCheckpoints := context.WithCancel(ctx)
 	defer stopCheckpoints()
 	go canvasModule.RunIdleCheckpoints(checkpointContext)
 	go canvasModule.RunStudioCleanup(checkpointContext)
+	go canvasModule.RunAssetCleanup(checkpointContext)
 	router := gateway.NewRouter(gateway.RouterDeps{
 		Config:          cfg,
 		Logger:          logger,

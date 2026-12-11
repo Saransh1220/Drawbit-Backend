@@ -69,13 +69,15 @@ func (h *Handler) uploadAsset(w http.ResponseWriter, r *http.Request, workspaceI
 }
 
 func (h *Handler) getAsset(w http.ResponseWriter, r *http.Request, workspaceID string) {
-	asset, plaintext, err := h.service.GetAsset(
-		r.Context(),
-		owner(r),
-		workspaceID,
-		chi.URLParam(r, "id"),
-		chi.URLParam(r, "fileId"),
-	)
+	var asset domain.Asset
+	var plaintext []byte
+	var err error
+	canvasID, fileID := chi.URLParam(r, "id"), chi.URLParam(r, "fileId")
+	if version := chi.URLParam(r, "versionId"); version != "" {
+		asset, plaintext, err = h.service.GetVersionAsset(r.Context(), owner(r), workspaceID, canvasID, version, fileID)
+	} else {
+		asset, plaintext, err = h.service.GetAsset(r.Context(), owner(r), workspaceID, canvasID, fileID)
+	}
 	if err != nil {
 		h.failure(w, r, "asset_read", err)
 		return
@@ -84,7 +86,7 @@ func (h *Handler) getAsset(w http.ResponseWriter, r *http.Request, workspaceID s
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Content-Length", strconv.Itoa(len(plaintext)))
 	if asset.MimeType == "image/svg+xml" {
-		w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'")
+		w.Header().Set("Content-Security-Policy", "sandbox; default-src 'none'; style-src 'unsafe-inline'")
 	}
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write(plaintext)

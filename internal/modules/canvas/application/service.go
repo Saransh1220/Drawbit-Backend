@@ -18,12 +18,17 @@ import (
 var ErrMissing = errors.New("canvas or account not found")
 
 type Service struct {
-	repo Repository
-	keys Encryption
+	repo  Repository
+	keys  Encryption
+	store ObjectStore
 }
 
 func NewService(repo Repository, keys Encryption) *Service {
 	return &Service{repo: repo, keys: keys}
+}
+
+func (s *Service) SetObjectStore(store ObjectStore) {
+	s.store = store
 }
 
 func CheckEntitlement(user *auth.User, err error) error {
@@ -136,6 +141,9 @@ func (s *Service) Create(ctx context.Context, owner string, cmd CreateCommand) (
 			ID: cmd.CanvasID, OwnerID: owner, CreatorID: owner, Title: cmd.Title,
 			Revision: 1, CreatorName: user.DisplayName, EditorName: user.DisplayName,
 		}, PayloadRevision: 1, Visibility: "private", EncryptionMode: "rest"}
+		if err := requireCanvasAssets(ctx, tx, d.ID, cmd.Payload); err != nil {
+			return err
+		}
 		if err := s.seal(&d, "create", owner, input, cmd.Mutation); err != nil {
 			return err
 		}
@@ -213,6 +221,9 @@ func (s *Service) Save(ctx context.Context, owner string, cmd SaveCommand) (doma
 		d.Revision++
 		d.PayloadRevision = d.Revision
 		d.EditorName = user.DisplayName
+		if err := requireCanvasAssets(ctx, tx, d.ID, cmd.Payload); err != nil {
+			return err
+		}
 		if err := s.seal(&d, "save", owner, input, cmd.Mutation); err != nil {
 			return err
 		}

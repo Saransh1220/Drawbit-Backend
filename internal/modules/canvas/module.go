@@ -16,11 +16,12 @@ import (
 )
 
 type Module struct {
-	handler *interfaces.Handler
-	plus    func(http.Handler) http.Handler
-	service *application.Service
-	repo    *infrastructure.Repository
-	logger  *slog.Logger
+	handler     *interfaces.Handler
+	plus        func(http.Handler) http.Handler
+	service     *application.Service
+	repo        *infrastructure.Repository
+	logger      *slog.Logger
+	objectStore application.ObjectStore
 }
 
 func NewModule(pool *pgxpool.Pool, cfg config.CryptoConfig, logger *slog.Logger) (*Module, error) {
@@ -35,6 +36,13 @@ func NewModule(pool *pgxpool.Pool, cfg config.CryptoConfig, logger *slog.Logger)
 		service = application.NewService(repo, keys)
 	}
 	return &Module{handler: interfaces.NewHandler(service, logger), plus: middleware.RequireCanvasPlus(repo), service: service, repo: repo, logger: logger}, nil
+}
+
+func (m *Module) SetObjectStore(store application.ObjectStore) {
+	if m != nil && m.service != nil && store != nil {
+		m.service.SetObjectStore(store)
+		m.objectStore = store
+	}
 }
 
 func (m *Module) RunIdleCheckpoints(ctx context.Context) {
@@ -79,6 +87,32 @@ func (m *Module) RunStudioCleanup(ctx context.Context) {
 			cancel()
 			if err != nil && ctx.Err() == nil {
 				m.logger.Warn("expired live session cleanup failed")
+			}
+		}
+	}
+}
+
+func (m *Module) RunAssetCleanup(ctx context.Context) {
+	if m.objectStore == nil {
+		return
+	}
+	ticker := time.NewTicker(time.Minute)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			for range 16 {
+				request, cancel := context.WithTimeout(ctx, 5*time.Second)
+				found, err := m.repo.CleanupAssetObject(request, m.objectStore.DeleteObject)
+				cancel()
+				if err != nil && ctx.Err() == nil {
+					m.logger.Warn("canvas image cleanup failed")
+				}
+				if !found || err != nil {
+					break
+				}
 			}
 		}
 	}
