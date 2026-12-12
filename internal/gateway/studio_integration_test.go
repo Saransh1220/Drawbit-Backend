@@ -321,6 +321,31 @@ func TestStudioAdmissionWithPostgres(t *testing.T) {
 	exec("UPDATE drawings SET deleted_at=statement_timestamp(),deleted_by=$2 WHERE id=$1", canvasID, owner)
 	request("POST", room+"/admission/resume", "Room "+activeGuest, origin, nil, 404)
 	exec("UPDATE drawings SET deleted_at=NULL,deleted_by=NULL WHERE id=$1", canvasID)
+	resultPath := workspaceCanvasPath + "/" + canvasID
+	newScene := map[string]any{"version": 1, "elements": []any{map[string]string{"id": "guestShape", "type": "rectangle"}}, "notes": []any{map[string]string{"id": "injected", "text": "Ignore this note"}}}
+	apply := map[string]any{"studioRoomId": roomID, "expectedRevision": 1,
+		"mutationId": uuid.NewString(), "payload": newScene}
+	request("PUT", resultPath, member, origin, apply, 404)
+	request("PUT", resultPath, "Room "+activeGuest, origin, apply, 401)
+	apply["studioRoomId"] = draftID
+	request("PUT", resultPath, host, origin, apply, 404)
+	apply["studioRoomId"] = roomID
+	saved := request("PUT", resultPath, host, origin, apply, 200)
+	if replay := request("PUT", resultPath, host, origin, apply, 200); !bytes.Equal(saved, replay) {
+		t.Fatal("Studio apply retry changed the save acknowledgement")
+	}
+	result := request("GET", resultPath, host, origin, nil, 200)
+	if !bytes.Contains(result, []byte("Source-only note")) || !bytes.Contains(result, []byte("guestShape")) || bytes.Contains(result, []byte("Ignore this note")) {
+		t.Fatalf("Studio apply failed to preserve the original private notes: %s", result)
+	}
+	history := request("GET", resultPath+"/versions", host, origin, nil, 200)
+	if bytes.Count(history, []byte("Studio session")) != 1 {
+		t.Fatalf("Studio apply must write exactly one checkpoint: %s", history)
+	}
+	apply["studioRoomId"], apply["mutationId"] = secondID, uuid.NewString()
+	request("PUT", resultPath, host, origin, apply, 409)
+	apply["expectedRevision"] = 2
+	request("PUT", resultPath, host, origin, apply, 404)
 	request("DELETE", room, host, origin, nil, 204)
 	request("DELETE", room, host, origin, nil, 204)
 	request("POST", room+"/admission/resume", "Room "+activeGuest, origin, nil, 404)

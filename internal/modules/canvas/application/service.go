@@ -186,7 +186,7 @@ func (s *Service) Save(ctx context.Context, owner string, cmd SaveCommand) (doma
 	if err != nil {
 		return domain.Metadata{}, err
 	}
-	input := fingerprintInput("save", owner, cmd.CanvasID, "", cmd.ExpectedRevision, cmd.Mutation)
+	input := fingerprintInput("save", owner, cmd.CanvasID, cmd.StudioRoomID, cmd.ExpectedRevision, cmd.Mutation)
 	var ack domain.Metadata
 	err = s.repo.Transact(ctx, func(tx Transaction) error {
 		user, err := s.authorizeWrite(ctx, tx, owner)
@@ -218,6 +218,11 @@ func (s *Service) Save(ctx context.Context, owner string, cmd SaveCommand) (doma
 		if err != nil {
 			return err
 		}
+		if cmd.StudioRoomID != "" {
+			if err := prepareStudioResult(ctx, tx, owner, nil, &cmd, previous); err != nil {
+				return err
+			}
+		}
 		d.Revision++
 		d.PayloadRevision = d.Revision
 		d.EditorName = user.DisplayName
@@ -229,8 +234,14 @@ func (s *Service) Save(ctx context.Context, owner string, cmd SaveCommand) (doma
 		}
 		changed := !bytes.Equal(previous, cmd.Payload)
 		ack, err = tx.Save(ctx, d, cmd.ExpectedRevision, cmd.ClientID, changed)
-		if err != nil || !changed {
+		if err != nil {
 			return err
+		}
+		if cmd.StudioRoomID != "" {
+			return s.snapshotStudioResult(ctx, tx, ack, nil, cmd.Payload, owner)
+		}
+		if !changed {
+			return nil
 		}
 		last, err := tx.LastCheckpoint(ctx, ack.ID)
 		if err != nil {

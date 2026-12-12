@@ -42,6 +42,7 @@ type AssetTransaction interface {
 
 type Transaction interface {
 	TeamWriteTransaction
+	LockStudioResult(context.Context, string, string, string, *string, int64) (bool, error)
 	HasCanvasAssets(context.Context, string, []string) (bool, error)
 	LockAccount(context.Context, string) (*auth.User, error)
 	LockDrawing(context.Context, string, string) (domain.Drawing, error)

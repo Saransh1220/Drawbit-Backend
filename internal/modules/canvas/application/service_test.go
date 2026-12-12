@@ -101,6 +101,10 @@ type canvasMemory struct {
 	due          *time.Time
 }
 
+func (r *canvasMemory) LockStudioResult(context.Context, string, string, string, *string, int64) (bool, error) {
+	return false, ErrMissing
+}
+
 func (r *canvasMemory) LastCheckpoint(context.Context, string) (time.Time, error) {
 	if len(r.versions) == 0 {
 		return time.Time{}, nil

@@ -31,6 +31,7 @@ type createBody struct {
 }
 
 type saveBody struct {
+	StudioRoomID     string          `json:"studioRoomId"`
 	ExpectedRevision int64           `json:"expectedRevision"`
 	MutationID       string          `json:"mutationId"`
 	ClientID         string          `json:"clientId"`

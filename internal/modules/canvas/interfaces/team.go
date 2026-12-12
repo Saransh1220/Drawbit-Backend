@@ -38,7 +38,7 @@ func (h *Handler) teamSave(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	meta, err := h.service.SaveTeam(r.Context(), owner(r), chi.URLParam(r, "workspace"), application.SaveCommand{
-		CanvasID: chi.URLParam(r, "id"), ExpectedRevision: body.ExpectedRevision,
+		CanvasID: chi.URLParam(r, "id"), ExpectedRevision: body.ExpectedRevision, StudioRoomID: body.StudioRoomID,
 		Mutation: application.Mutation{ID: body.MutationID, ClientID: body.ClientID, Payload: body.Payload},
 	})
 	if err != nil {

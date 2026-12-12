@@ -33,6 +33,7 @@ type SaveCommand struct {
 	Mutation
 	CanvasID         string
 	ExpectedRevision int64
+	StudioRoomID     string
 }
 
 func Validation(message string) *appErrors.AppError {
@@ -113,6 +114,9 @@ func normalizeCreateContent(cmd CreateCommand) (CreateCommand, error) {
 func NormalizeSave(cmd SaveCommand) (SaveCommand, error) {
 	if !UUID(cmd.CanvasID) {
 		return cmd, appErrors.NewNotFound("Canvas")
+	}
+	if cmd.StudioRoomID != "" && !UUID(cmd.StudioRoomID) {
+		return cmd, Validation("studioRoomId must be a UUID")
 	}
 	if cmd.ExpectedRevision < 1 || cmd.ExpectedRevision > domain.MaxRevision {
 		return cmd, Validation("expectedRevision must be a positive safe integer")

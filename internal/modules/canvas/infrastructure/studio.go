@@ -299,3 +299,11 @@ func (r *Repository) StudioAccountName(ctx context.Context, account string) (str
 	}
 	return "Drawbit member", nil
 }
+func (t transaction) LockStudioResult(ctx context.Context, room, actor, canvas string, workspace *string, revision int64) (bool, error) {
+	var includesNotes bool
+	err := t.tx.QueryRow(ctx, `SELECT s.includes_notes FROM canvas_studio_rooms s
+		WHERE s.id=$1 AND s.host_id=$2 AND s.source_canvas_id=$3 AND s.workspace_id IS NOT DISTINCT FROM $4::varchar
+		AND s.source_revision=$5 AND s.ended_at IS NULL AND s.expires_at > statement_timestamp()
+		FOR UPDATE OF s`, room, actor, canvas, workspace, revision).Scan(&includesNotes)
+	return includesNotes, studioMissing(err)
+}

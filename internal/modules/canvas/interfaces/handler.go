@@ -120,7 +120,7 @@ func (h *Handler) save(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	meta, err := h.service.Save(r.Context(), owner(r), application.SaveCommand{
-		CanvasID: chi.URLParam(r, "id"), ExpectedRevision: body.ExpectedRevision,
+		CanvasID: chi.URLParam(r, "id"), ExpectedRevision: body.ExpectedRevision, StudioRoomID: body.StudioRoomID,
 		Mutation: application.Mutation{ID: body.MutationID, ClientID: body.ClientID, Payload: body.Payload},
 	})
 	h.writeMutation(w, r, "save", http.StatusOK, meta, err)

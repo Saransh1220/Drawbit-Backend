@@ -137,7 +137,7 @@ func (s *Service) SaveTeam(ctx context.Context, actor, workspace string, cmd Sav
 	if err != nil {
 		return ack, err
 	}
-	input := fingerprintInput("team:save:"+workspace, actor, cmd.CanvasID, "", cmd.ExpectedRevision, cmd.Mutation)
+	input := fingerprintInput("team:save:"+workspace, actor, cmd.CanvasID, cmd.StudioRoomID, cmd.ExpectedRevision, cmd.Mutation)
 	err = s.repo.Transact(ctx, func(tx Transaction) error {
 		owner, name, err := authorizeTeamEdit(ctx, tx, actor, workspace)
 		if err != nil {
@@ -159,8 +159,12 @@ func (s *Service) SaveTeam(ctx context.Context, actor, workspace string, cmd Sav
 		if actor != owner && visibility != "public" {
 			return api.NewNotFound("Canvas")
 		}
+		if cmd.StudioRoomID != "" && actor != owner {
+			return api.NewNotFound("Live session")
+		}
 		meta := d.Metadata
 		changed := false
+		appliedStudio := false
 		if d.Receipt.ID == cmd.ID {
 			matches, err := s.matches(d.Receipt, "save", actor, input)
 			if err != nil {
@@ -177,8 +181,13 @@ func (s *Service) SaveTeam(ctx context.Context, actor, workspace string, cmd Sav
 			if err != nil {
 				return err
 			}
+			if cmd.StudioRoomID != "" {
+				if err := prepareStudioResult(ctx, tx, actor, &workspace, &cmd, prior); err != nil {
+					return err
+				}
+			}
 			changed = !bytes.Equal(prior, cmd.Payload)
-			if changed {
+			if changed && cmd.StudioRoomID == "" {
 				last, err := tx.LastCheckpoint(ctx, d.ID)
 				if err != nil {
 					return err
@@ -199,12 +208,22 @@ func (s *Service) SaveTeam(ctx context.Context, actor, workspace string, cmd Sav
 				return err
 			}
 			meta, err = tx.SaveTeamDrawing(ctx, d, cmd.ExpectedRevision, cmd.ClientID)
+			appliedStudio = cmd.StudioRoomID != ""
 			if err != nil {
 				return err
 			}
 		}
 		ack = domain.TeamMetadata{Metadata: meta, WorkspaceID: workspace, FolderID: folder,
 			Visibility: visibility}
+		if appliedStudio {
+			if err := s.snapshotStudioResult(ctx, tx, ack.Metadata, &workspace, cmd.Payload, actor); err != nil {
+				return err
+			}
+			if changed {
+				return tx.RecordTeamCanvasActivity(ctx, ack, actor, "canvas_updated")
+			}
+			return nil
+		}
 		if changed {
 			last, err := tx.LastCheckpoint(ctx, ack.ID)
 			if err != nil {
