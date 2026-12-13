@@ -64,10 +64,11 @@ type StorageConfig struct {
 
 // CryptoConfig holds the 32-byte secret key for AES-256-GCM encryption at rest.
 type CryptoConfig struct {
-	CanvasEnabled     bool
-	AtRestKeyBase64   string
-	AtRestKeyID       string
-	AtRestDecryptKeys string
+	StudioPruningEnabled bool
+	CanvasEnabled        bool
+	AtRestKeyBase64      string
+	AtRestKeyID          string
+	AtRestDecryptKeys    string
 }
 
 func (c CryptoConfig) CanvasKeyring() (*crypto.Keyring, error) {
@@ -153,6 +154,10 @@ func Load() (*Config, error) {
 	if err != nil {
 		return nil, fmt.Errorf("DRAWBIT_CLOUD_CANVAS_ENABLED must be a boolean")
 	}
+	studioPruning, err := strconv.ParseBool(getEnv("DRAWBIT_STUDIO_PRUNING_ENABLED", "false"))
+	if err != nil {
+		return nil, fmt.Errorf("DRAWBIT_STUDIO_PRUNING_ENABLED must be a boolean")
+	}
 
 	cfg := &Config{
 		Server: ServerConfig{
@@ -186,10 +191,11 @@ func Load() (*Config, error) {
 			PublicURL:       getEnv("R2_PUBLIC_URL", ""),
 		},
 		Crypto: CryptoConfig{
-			CanvasEnabled:     canvasEnabled,
-			AtRestKeyBase64:   getEnv("DRAWBIT_AT_REST_KEY_B64", ""),
-			AtRestKeyID:       getEnv("DRAWBIT_AT_REST_KEY_ID", ""),
-			AtRestDecryptKeys: getEnv("DRAWBIT_AT_REST_DECRYPT_KEYS_JSON", ""),
+			StudioPruningEnabled: studioPruning,
+			CanvasEnabled:        canvasEnabled,
+			AtRestKeyBase64:      getEnv("DRAWBIT_AT_REST_KEY_B64", ""),
+			AtRestKeyID:          getEnv("DRAWBIT_AT_REST_KEY_ID", ""),
+			AtRestDecryptKeys:    getEnv("DRAWBIT_AT_REST_DECRYPT_KEYS_JSON", ""),
 		},
 		Billing: BillingConfig{
 			APIKey:         billingEnv("DODO_PAYMENTS_API_KEY", "your-dodo-payments-api-key"),

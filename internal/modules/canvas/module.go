@@ -16,12 +16,13 @@ import (
 )
 
 type Module struct {
-	handler     *interfaces.Handler
-	plus        func(http.Handler) http.Handler
-	service     *application.Service
-	repo        *infrastructure.Repository
-	logger      *slog.Logger
-	objectStore application.ObjectStore
+	handler       *interfaces.Handler
+	plus          func(http.Handler) http.Handler
+	service       *application.Service
+	repo          *infrastructure.Repository
+	logger        *slog.Logger
+	objectStore   application.ObjectStore
+	studioPruning bool
 }
 
 func NewModule(pool *pgxpool.Pool, cfg config.CryptoConfig, logger *slog.Logger) (*Module, error) {
@@ -35,7 +36,7 @@ func NewModule(pool *pgxpool.Pool, cfg config.CryptoConfig, logger *slog.Logger)
 	if keys != nil {
 		service = application.NewService(repo, keys)
 	}
-	return &Module{handler: interfaces.NewHandler(service, logger), plus: middleware.RequireCanvasPlus(repo), service: service, repo: repo, logger: logger}, nil
+	return &Module{handler: interfaces.NewHandler(service, logger), plus: middleware.RequireCanvasPlus(repo), service: service, repo: repo, logger: logger, studioPruning: cfg.StudioPruningEnabled}, nil
 }
 
 func (m *Module) SetObjectStore(store application.ObjectStore) {
@@ -68,7 +69,7 @@ func (m *Module) RunIdleCheckpoints(ctx context.Context) {
 
 func (m *Module) RegisterRoutes(r chi.Router, auth func(http.Handler) http.Handler, origins []string) {
 	m.handler.RegisterRoutes(r, auth, m.plus)
-	m.handler.RegisterStudioRoutes(r, auth, origins, m.repo)
+	m.handler.RegisterStudioRoutes(r, auth, origins, m.repo, m.studioPruning)
 }
 
 func (m *Module) RunStudioCleanup(ctx context.Context) {

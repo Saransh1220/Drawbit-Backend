@@ -33,7 +33,7 @@ type StudioRepository interface {
 	ReadStudioUpdates(context.Context, string, [32]byte, int) ([]domain.StudioUpdate, int, error)
 }
 
-func (h *Handler) RegisterStudioRoutes(r chi.Router, auth func(http.Handler) http.Handler, origins []string, rooms StudioRepository) {
+func (h *Handler) RegisterStudioRoutes(r chi.Router, auth func(http.Handler) http.Handler, origins []string, rooms StudioRepository, prune bool) {
 	if h.service == nil {
 		return
 	}
@@ -46,8 +46,8 @@ func (h *Handler) RegisterStudioRoutes(r chi.Router, auth func(http.Handler) htt
 		r.Use(limiter.Limit)
 		r.Get("/{room}/socket", relay.connect)
 		if checkpoints, ok := rooms.(studioCheckpointStore); ok {
-			r.With(manage).Put("/{room}/checkpoint", h.writeStudioCheckpoint(checkpoints))
-			r.Get("/{room}/admission/checkpoint", h.readStudioCheckpoint(checkpoints))
+			r.With(manage).Put("/{room}/checkpoint", h.writeStudioCheckpoint(checkpoints, prune))
+			r.Get("/{room}/admission/checkpoint", h.readStudioCheckpoint(checkpoints, prune))
 		}
 		if assets, ok := rooms.(studioAssetStore); ok {
 			r.With(manage).Put("/{room}/assets/{fileId}", h.putStudioAsset(assets, false))

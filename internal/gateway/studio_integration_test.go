@@ -51,7 +51,7 @@ func TestStudioAdmissionWithPostgres(t *testing.T) {
 	const origin = "http://localhost:3001"
 	cfg.CORS.AllowedOrigins = []string{origin}
 	cfg.Crypto = config.CryptoConfig{CanvasEnabled: true, AtRestKeyID: "studio-test",
-		AtRestKeyBase64: base64.StdEncoding.EncodeToString(make([]byte, 32))}
+		AtRestKeyBase64: base64.StdEncoding.EncodeToString(make([]byte, 32)), StudioPruningEnabled: true}
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 	accounts := auth.NewModule(pool, cfg, logger)
 	canvases, err := canvas.NewModule(pool, cfg.Crypto, logger)
@@ -323,6 +323,69 @@ func TestStudioAdmissionWithPostgres(t *testing.T) {
 	if err != nil || len(historyBeforePruning) != 2 {
 		t.Fatalf("publishing affected full replay: %v (%d updates)", err, len(historyBeforePruning))
 	}
+	for i := 3; i <= 4; i++ {
+		if err := studioStore.AppendStudioUpdate(ctx, roomID, guestDigest, uuid.NewString(), opaque); err != nil {
+			t.Fatal(err)
+		}
+	}
+	thirdCiphertext := randomBytes(49)
+	request("PUT", checkpointPath, host, origin, map[string]any{
+		"through": 3, "ciphertext": base64.RawURLEncoding.EncodeToString(thirdCiphertext),
+		"base": 2, "baseDigest": randomSecret(),
+	}, 204)
+	if changes, _, err := studioStore.ReadStudioUpdates(ctx, roomID, guestDigest, 0); err != nil || len(changes) != 4 {
+		t.Fatalf("unverified checkpoint changed the replay floor: %v (%d updates)", err, len(changes))
+	}
+	thirdDigest := sha256.Sum256(thirdCiphertext)
+	request("PUT", checkpointPath, host, origin, map[string]any{
+		"through": 4, "ciphertext": snapshot,
+		"base": 3, "baseDigest": base64.RawURLEncoding.EncodeToString(thirdDigest[:]),
+	}, 204)
+	recovery := request("GET", checkpointRead+"?recovery=1", "Room "+guestSecret, origin, nil, 200)
+	if err := json.Unmarshal(recovery, &actual); err != nil || actual.Through != 3 ||
+		actual.Ciphertext != base64.RawURLEncoding.EncodeToString(thirdCiphertext) {
+		t.Fatalf("unexpected recovery checkpoint: %s (%v)", recovery, err)
+	}
+	if _, _, err := studioStore.ReadStudioUpdates(ctx, roomID, guestDigest, 2); !errors.Is(err, canvasDomain.ErrStudioReplayPosition) {
+		t.Fatalf("outdated replay cursor was not rejected: %v", err)
+	}
+	if tail, max, err := studioStore.ReadStudioUpdates(ctx, roomID, guestDigest, 3); err != nil ||
+		max != 4 || len(tail) != 1 || tail[0].Sequence != 4 {
+		t.Fatalf("compacted replay lost its tail: %+v (latest %d, %v)", tail, max, err)
+	}
+	var used, count int
+	if err := pool.QueryRow(ctx, `SELECT sync_bytes,(SELECT count(*) FROM canvas_studio_update_receipts WHERE room_id=$1)
+		FROM canvas_studio_rooms WHERE id=$1`, roomID).Scan(&used, &count); err != nil || used != len(opaque) || count != 3 {
+		t.Fatalf("pruning did not release bytes and retain receipts: %d, %d, %v", used, count, err)
+	}
+	if err := studioStore.AppendStudioUpdate(ctx, roomID, guestDigest, updateID, opaque); err != nil {
+		t.Fatalf("compacted retry was rejected: %v", err)
+	}
+	if err := studioStore.AppendStudioUpdate(ctx, roomID, guestDigest, updateID, randomBytes(29)); err == nil {
+		t.Fatal("compacted replay allowed changing an existing update ID")
+	}
+	if err := studioStore.AppendStudioUpdate(ctx, roomID, guestDigest, uuid.NewString(), opaque); err != nil {
+		t.Fatal(err)
+	}
+	if tail, max, err := studioStore.ReadStudioUpdates(ctx, roomID, guestDigest, 4); err != nil ||
+		max != 5 || len(tail) != 1 || tail[0].Sequence != 5 {
+		t.Fatalf("retry duplicated an entry or append lost its sequence: %+v (%d, %v)", tail, max, err)
+	}
+	// Reach the former lifetime cutoff with a gap-free retained tail.
+	exec(`INSERT INTO canvas_studio_updates(room_id,sequence,update_id,ciphertext)
+		SELECT $1,n,gen_random_uuid(),$2 FROM generate_series(6,$3) AS n`, roomID, opaque, canvasDomain.StudioMaxUpdates)
+	exec(`UPDATE canvas_studio_rooms SET sync_sequence=$2,sync_bytes=($2-sync_floor)*$3
+		WHERE id=$1`, roomID, canvasDomain.StudioMaxUpdates, len(opaque))
+	for i := 0; i < 3; i++ {
+		if err := studioStore.AppendStudioUpdate(ctx, roomID, guestDigest, uuid.NewString(), opaque); err != nil {
+			t.Fatalf("compacted room could not exceed the previous lifetime cutoff: %v", err)
+		}
+	}
+	var atCapacity *api.AppError
+	if err := studioStore.AppendStudioUpdate(ctx, roomID, guestDigest, uuid.NewString(), opaque); !errors.As(err, &atCapacity) ||
+		atCapacity.HTTPStatus != http.StatusTooManyRequests {
+		t.Fatalf("retained update limit was bypassed: %v", err)
+	}
 	replaySecret := randomSecret()
 	admit(second, createBody["linkSecret"].(string), replaySecret, 200)
 	t.Run("full log preserves paginated replay", func(t *testing.T) {
@@ -394,6 +457,25 @@ func TestStudioAdmissionWithPostgres(t *testing.T) {
 		if total != canvasDomain.StudioMaxLogBytes {
 			t.Fatalf("replayed %d bytes, want %d", total, canvasDomain.StudioMaxLogBytes)
 		}
+		manager := canvasDomain.StudioManager{AccountID: owner}
+		base := canvasDomain.StudioCheckpoint{Through: wantCount, Ciphertext: packet[:tailBytes]}
+		if err := studioStore.WriteStudioCheckpoint(ctx, secondID, manager, base); err != nil {
+			t.Fatal(err)
+		}
+		baseDigest := sha256.Sum256(base.Ciphertext)
+		head := canvasDomain.StudioCheckpoint{
+			Through: wantCount + 1, Ciphertext: packet[:tailBytes+1], Base: base.Through, BaseDigest: baseDigest[:],
+		}
+		if err := studioStore.WriteStudioCheckpoint(ctx, secondID, manager, head); err != nil {
+			t.Fatal(err)
+		}
+		if err := studioStore.AppendStudioUpdate(ctx, secondID, digest, rejectedID, packet); err != nil {
+			t.Fatalf("compaction did not reopen write capacity in a full room: %v", err)
+		}
+		tail, last, err := replay.ReadStudioUpdates(ctx, secondID, digest, base.Through)
+		if err != nil || last != wantCount+2 || len(tail) != 2 || tail[0].ID != lastID || tail[1].ID != rejectedID {
+			t.Fatalf("full-room compaction changed the tail: %d updates, latest %d, %v", len(tail), last, err)
+		}
 	})
 	request("DELETE", room, member, origin, nil, 404)
 	exec("UPDATE canvas_studio_guests SET expires_at=statement_timestamp()-interval '1 second' WHERE room_id=$1 AND id=$2", roomID, view.Guest.ID)
@@ -459,8 +541,12 @@ func TestStudioAdmissionWithPostgres(t *testing.T) {
 		t.Fatalf("ended room retained encrypted changes: %d %v", storedChanges, err)
 	}
 	var checkpointRetained bool
-	if err := pool.QueryRow(ctx, "SELECT checkpoint_ciphertext IS NOT NULL FROM canvas_studio_rooms WHERE id=$1", roomID).Scan(&checkpointRetained); err != nil || checkpointRetained {
+	if err := pool.QueryRow(ctx, "SELECT checkpoint_ciphertext IS NOT NULL OR recovery_ciphertext IS NOT NULL FROM canvas_studio_rooms WHERE id=$1", roomID).Scan(&checkpointRetained); err != nil || checkpointRetained {
 		t.Fatalf("ended room retained its checkpoint: %v %v", checkpointRetained, err)
+	}
+	var receipts int
+	if err := pool.QueryRow(ctx, "SELECT count(*) FROM canvas_studio_update_receipts WHERE room_id=$1", roomID).Scan(&receipts); err != nil || receipts != 0 {
+		t.Fatalf("ended room retained %d update receipts (%v)", receipts, err)
 	}
 	var guestCount int
 	if err := pool.QueryRow(ctx, "SELECT count(*) FROM canvas_studio_guests WHERE room_id=$1", roomID).Scan(&guestCount); err != nil || guestCount != 0 {

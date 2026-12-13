@@ -88,6 +88,17 @@ ORDER BY created_at;
 
 ## Tests and coverage
 
+Studio checkpoint pruning is disabled by default. For local testing with the matching
+frontend and migration 000020 applied, set `DRAWBIT_STUDIO_PRUNING_ENABLED=true`.
+Enable it only where participants use the checkpoint-aware frontend and every
+backend process uses migration 000020.
+Only a host using a checkpoint-aware client can advance the retained history floor.
+Each room retains the previous encrypted checkpoint, its ordered tail, and digests of
+trimmed updates for idempotent retries. The retained tail is capped at 24 MiB or 16,384
+updates, with a separate lifetime cap of 65,536 accepted updates. Disabling pruning
+preserves recovery for existing compacted rooms. Let those rooms end or expire before
+rolling back migration 000020 or switching to a backend that predates it.
+
 - Run `go test -short ./...` for unit tests.
 - Run `go run ./tools/coverage` or `make coverage-check` for the unit coverage gate. Open `coverage/unit/index.html`.
 - Set `DRAWBIT_TEST_DATABASE_URL` to a separate migrated PostgreSQL test database. Run `go run ./cmd/migrate -db "<test database URL>" up` before the first run. Then run `go run ./tools/coverage -integration` or `make coverage-integration` for the combined unit and integration report at `coverage/integration/index.html`.

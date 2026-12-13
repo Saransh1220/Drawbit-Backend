@@ -3,6 +3,7 @@ package infrastructure
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"errors"
 
 	"github.com/drawbit/backend/internal/modules/canvas/domain"
@@ -15,10 +16,13 @@ const studioGuestActive = ` FROM canvas_studio_rooms s JOIN canvas_studio_guests
 
 func (r *Repository) WriteStudioCheckpoint(ctx context.Context, room string, manager domain.StudioManager, checkpoint domain.StudioCheckpoint) error {
 	return pgx.BeginFunc(ctx, r.pool, func(tx pgx.Tx) error {
-		var latest, current int
-		err := tx.QueryRow(ctx, `SELECT sync_sequence,coalesce(checkpoint_sequence,0) FROM canvas_studio_rooms s
+		var latest, current, floor int
+		var previous []byte
+		err := tx.QueryRow(ctx, `SELECT sync_sequence,coalesce(checkpoint_sequence,0),sync_floor,checkpoint_ciphertext
+			FROM canvas_studio_rooms s
 			WHERE s.id=$1 AND (s.host_id=nullif($2,'') OR (s.host_id IS NULL AND s.host_digest=$3))
-			AND `+studioActive+` FOR UPDATE OF s`, room, manager.AccountID, manager.Digest).Scan(&latest, &current)
+			AND `+studioActive+` FOR UPDATE OF s`, room, manager.AccountID, manager.Digest).
+			Scan(&latest, &current, &floor, &previous)
 		if err != nil {
 			return studioMissing(err)
 		}
@@ -28,25 +32,46 @@ func (r *Repository) WriteStudioCheckpoint(ctx context.Context, room string, man
 		if checkpoint.Through <= current {
 			return nil
 		}
+		digest := sha256.Sum256(previous)
+		if current > floor && current == checkpoint.Base && bytes.Equal(checkpoint.BaseDigest, digest[:]) {
+			var freed int
+			err = tx.QueryRow(ctx, `WITH removed AS (
+				DELETE FROM canvas_studio_updates WHERE room_id=$1 AND sequence<=$2
+				RETURNING update_id,ciphertext
+			), saved_receipts AS (
+				INSERT INTO canvas_studio_update_receipts(room_id,update_id,ciphertext_hash)
+				SELECT $1,update_id,sha256(ciphertext) FROM removed
+			)
+			SELECT coalesce(sum(octet_length(ciphertext)),0) FROM removed`, room, current).Scan(&freed)
+			if err != nil {
+				return err
+			}
+			_, err = tx.Exec(ctx, `UPDATE canvas_studio_rooms
+				SET checkpoint_sequence=$2,checkpoint_ciphertext=$3,sync_floor=$4,
+				recovery_ciphertext=$5,sync_bytes=sync_bytes-$6 WHERE id=$1`,
+				room, checkpoint.Through, checkpoint.Ciphertext, current, previous, freed)
+			return err
+		}
 		_, err = tx.Exec(ctx, `UPDATE canvas_studio_rooms SET checkpoint_sequence=$2,checkpoint_ciphertext=$3
 			WHERE id=$1`, room, checkpoint.Through, checkpoint.Ciphertext)
 		return err
 	})
 }
 
-func (r *Repository) ReadStudioCheckpoint(ctx context.Context, room string, digest [32]byte) (checkpoint domain.StudioCheckpoint, err error) {
-	err = r.pool.QueryRow(ctx, `SELECT coalesce(s.checkpoint_sequence,0),s.checkpoint_ciphertext`+studioGuestActive,
-		room, digest[:]).Scan(&checkpoint.Through, &checkpoint.Ciphertext)
+func (r *Repository) ReadStudioCheckpoint(ctx context.Context, room string, digest [32]byte, recovery bool) (checkpoint domain.StudioCheckpoint, err error) {
+	err = r.pool.QueryRow(ctx, `SELECT CASE WHEN $3 THEN s.sync_floor ELSE coalesce(s.checkpoint_sequence,0) END,
+		CASE WHEN $3 THEN s.recovery_ciphertext ELSE s.checkpoint_ciphertext END`+studioGuestActive,
+		room, digest[:], recovery).Scan(&checkpoint.Through, &checkpoint.Ciphertext)
 	return checkpoint, studioMissing(err)
 }
 
 func (r *Repository) AppendStudioUpdate(ctx context.Context, room string, digest [32]byte, id string, ciphertext []byte) error {
 	return pgx.BeginFunc(ctx, r.pool, func(tx pgx.Tx) error {
-		var next, used int
+		var next, used, floor int
 		// The room lock gives all accepted updates a durable, gap-free sequence.
 		// Lock the admission as well so Leave and a write cannot pass each other.
-		err := tx.QueryRow(ctx, `SELECT s.sync_sequence,s.sync_bytes`+studioGuestActive+` FOR UPDATE OF s FOR SHARE OF g`,
-			room, digest[:]).Scan(&next, &used)
+		err := tx.QueryRow(ctx, `SELECT s.sync_sequence,s.sync_bytes,s.sync_floor`+studioGuestActive+` FOR UPDATE OF s FOR SHARE OF g`,
+			room, digest[:]).Scan(&next, &used, &floor)
 		if err != nil {
 			return studioMissing(err)
 		}
@@ -62,7 +87,21 @@ func (r *Repository) AppendStudioUpdate(ctx context.Context, room string, digest
 		if !errors.Is(err, pgx.ErrNoRows) {
 			return err
 		}
-		if next >= domain.StudioMaxUpdates || len(ciphertext) > domain.StudioMaxLogBytes-used {
+		if floor > 0 {
+			err = tx.QueryRow(ctx, `SELECT ciphertext_hash FROM canvas_studio_update_receipts
+				WHERE room_id=$1 AND update_id=$2`, room, id).Scan(&previous)
+			if err == nil {
+				digest := sha256.Sum256(ciphertext)
+				if !bytes.Equal(previous, digest[:]) {
+					return api.NewConflict("The update ID was already used")
+				}
+				return nil
+			}
+			if !errors.Is(err, pgx.ErrNoRows) {
+				return err
+			}
+		}
+		if next >= domain.StudioMaxSequence || next-floor >= domain.StudioMaxUpdates || len(ciphertext) > domain.StudioMaxLogBytes-used {
 			return api.NewTooManyRequests("The session has reached its edit storage limit")
 		}
 		if _, err = tx.Exec(ctx, `INSERT INTO canvas_studio_updates(room_id,sequence,update_id,ciphertext)
@@ -77,11 +116,11 @@ func (r *Repository) AppendStudioUpdate(ctx context.Context, room string, digest
 
 func (r *Repository) ReadStudioUpdates(ctx context.Context, room string, digest [32]byte, after int) (updates []domain.StudioUpdate, latest int, err error) {
 	// The admission check and the log read use the same database snapshot.
-	rows, err := r.pool.Query(ctx, `WITH admitted AS (SELECT s.id,s.sync_sequence`+studioGuestActive+`)
-		SELECT a.sync_sequence,u.sequence,u.update_id::text,u.ciphertext
+	rows, err := r.pool.Query(ctx, `WITH admitted AS (SELECT s.id,s.sync_sequence,s.sync_floor`+studioGuestActive+`)
+		SELECT a.sync_sequence,a.sync_floor,u.sequence,u.update_id::text,u.ciphertext
 		FROM admitted a LEFT JOIN LATERAL (
 			SELECT sequence,update_id,ciphertext FROM canvas_studio_updates
-			WHERE room_id=a.id AND sequence>$3 ORDER BY sequence LIMIT 16
+			WHERE room_id=a.id AND a.sync_floor<=$3 AND sequence>$3 ORDER BY sequence LIMIT 16
 		) u ON true ORDER BY u.sequence`, room, digest[:], after)
 	if err != nil {
 		return nil, 0, err
@@ -91,10 +130,14 @@ func (r *Repository) ReadStudioUpdates(ctx context.Context, room string, digest 
 	for rows.Next() {
 		found = true
 		var seq *int
+		var floor int
 		var id *string
 		var ciphertext []byte
-		if err := rows.Scan(&latest, &seq, &id, &ciphertext); err != nil {
+		if err := rows.Scan(&latest, &floor, &seq, &id, &ciphertext); err != nil {
 			return nil, 0, err
+		}
+		if after < floor {
+			return nil, latest, domain.ErrStudioReplayPosition
 		}
 		if seq != nil {
 			updates = append(updates, domain.StudioUpdate{Sequence: *seq, ID: *id, Ciphertext: ciphertext})

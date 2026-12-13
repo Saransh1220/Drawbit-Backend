@@ -27,6 +27,49 @@ type fakeStudioStore struct {
 	fail    bool
 }
 
+type fakeStudioCheckpoints struct {
+	fakeStudioStore
+	checkpoint domain.StudioCheckpoint
+}
+
+func (s *fakeStudioCheckpoints) WriteStudioCheckpoint(_ context.Context, _ string, _ domain.StudioManager, checkpoint domain.StudioCheckpoint) error {
+	s.checkpoint = checkpoint
+	return nil
+}
+
+func (s *fakeStudioCheckpoints) ReadStudioCheckpoint(_ context.Context, _ string, _ [32]byte, _ bool) (domain.StudioCheckpoint, error) {
+	return s.checkpoint, nil
+}
+
+func TestStudioCheckpointPruningGate(t *testing.T) {
+	const origin = "http://localhost:3001"
+	secret := base64.RawURLEncoding.EncodeToString(bytes.Repeat([]byte{7}, 32))
+	path := "/live-sessions/" + uuid.NewString() + "/checkpoint"
+	payload, err := json.Marshal(map[string]any{
+		"through": 10, "base": 4, "baseDigest": secret,
+		"ciphertext": base64.RawURLEncoding.EncodeToString(bytes.Repeat([]byte{9}, 29)),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, enabled := range []bool{false, true} {
+		store := &fakeStudioCheckpoints{}
+		h := NewHandler(&application.Service{}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+		router := chi.NewRouter()
+		h.RegisterStudioRoutes(router, func(next http.Handler) http.Handler { return next }, []string{origin}, store, enabled)
+		req := httptest.NewRequest(http.MethodPut, path, bytes.NewReader(payload))
+		req.Header.Set("Origin", origin)
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Authorization", "StudioHost "+secret)
+		out := httptest.NewRecorder()
+		router.ServeHTTP(out, req)
+		if out.Code != http.StatusNoContent || store.checkpoint.Through != 10 || (len(store.checkpoint.BaseDigest) == 32) != enabled {
+			t.Fatalf("pruning=%v: status %d with checkpoint position %d and digest size %d",
+				enabled, out.Code, store.checkpoint.Through, len(store.checkpoint.BaseDigest))
+		}
+	}
+}
+
 func (s *fakeStudioStore) CreateStudio(_ context.Context, cmd domain.StudioCreate) (domain.StudioRoom, error) {
 	s.created = cmd
 	return domain.StudioRoom{ID: cmd.ID, LinkGeneration: 1}, s.err()
@@ -66,7 +109,7 @@ func TestStudioRouteBoundaries(t *testing.T) {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), authHTTP.ContextKeyUserID, "host")))
 		})
-	}, []string{origin}, store)
+	}, []string{origin}, store, false)
 	roomID := uuid.NewString()
 	root := "/live-sessions"
 	room := root + "/" + roomID
@@ -143,7 +186,7 @@ func TestStudioRouteBoundaries(t *testing.T) {
 	request("DELETE", room, "Bearer owner", origin, nil, 404)
 
 	disabled := chi.NewRouter()
-	NewHandler(nil, h.logger).RegisterStudioRoutes(disabled, func(next http.Handler) http.Handler { return next }, []string{origin}, store)
+	NewHandler(nil, h.logger).RegisterStudioRoutes(disabled, func(next http.Handler) http.Handler { return next }, []string{origin}, store, false)
 	w := httptest.NewRecorder()
 	disabled.ServeHTTP(w, httptest.NewRequest("POST", room+"/join", nil))
 	if w.Code != 404 {

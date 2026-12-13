@@ -23,6 +23,7 @@ type socketTestStore struct {
 	mu      sync.Mutex
 	people  map[[32]byte]domain.StudioGuest
 	updates []domain.StudioUpdate
+	floor   int
 }
 
 func (s *socketTestStore) ResumeStudio(_ context.Context, room string, digest [32]byte, _ bool) (domain.StudioGuestView, error) {
@@ -52,6 +53,9 @@ func (s *socketTestStore) ReadStudioUpdates(_ context.Context, _ string, digest 
 	if after > len(s.updates) {
 		return nil, len(s.updates), nil
 	}
+	if after < s.floor {
+		return nil, len(s.updates), domain.ErrStudioReplayPosition
+	}
 	return append([]domain.StudioUpdate(nil), s.updates[after:]...), len(s.updates), nil
 }
 
@@ -65,7 +69,7 @@ func TestStudioSocketChecksScopeAndRelaysOpaqueFrames(t *testing.T) {
 		store.people[digest] = domain.StudioGuest{ID: uuid.NewString(), Name: raw, ExpiresAt: time.Now().Add(time.Minute)}
 		return encoded
 	}
-	first, second := secret("a"), secret("b")
+	first, second, lagging := secret("a"), secret("b"), secret("d")
 	relay := newStudioRelay(store)
 	router := chi.NewRouter()
 	const origin = "http://localhost:3001"
@@ -144,6 +148,16 @@ func TestStudioSocketChecksScopeAndRelaysOpaqueFrames(t *testing.T) {
 		t.Fatalf("bad frame: %v", err)
 	}
 	read(a, "leave")
+	store.mu.Lock()
+	store.floor = 1
+	store.mu.Unlock()
+	stale := connect(lagging, 0)
+	if _, _, err := stale.Read(ctx); websocket.CloseStatus(err) != 4010 {
+		t.Fatalf("stale cursor did not request checkpoint recovery: %v", err)
+	}
+	read(a, "leave")
+	recovered := connect(lagging, 1)
+	read(recovered, "ready")
 	digest, _ := domain.StudioSecretDigest(first)
 	store.mu.Lock()
 	delete(store.people, digest)

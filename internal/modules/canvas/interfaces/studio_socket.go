@@ -148,7 +148,7 @@ func (s *studioRelay) connect(w http.ResponseWriter, r *http.Request) {
 	var hello studioWire
 	err = wsjson.Read(handshake, conn, &hello)
 	digest, valid := domain.StudioSecretDigest(hello.Secret)
-	if err != nil || !valid || hello.Type != "join" || hello.After < 0 || hello.After > domain.StudioMaxUpdates {
+	if err != nil || !valid || hello.Type != "join" || hello.After < 0 || hello.After > domain.StudioMaxSequence {
 		conn.Close(websocket.StatusPolicyViolation, "Room admission required")
 		return
 	}
@@ -173,6 +173,9 @@ func (s *studioRelay) connect(w http.ResponseWriter, r *http.Request) {
 }
 
 func studioSocketCode(err error) websocket.StatusCode {
+	if errors.Is(err, domain.ErrStudioReplayPosition) {
+		return 4010
+	}
 	var failure *api.AppError
 	if errors.As(err, &failure) {
 		switch failure.HTTPStatus {
