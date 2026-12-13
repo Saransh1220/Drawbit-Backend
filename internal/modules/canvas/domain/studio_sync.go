@@ -11,6 +11,7 @@ const (
 )
 
 var ErrStudioReplayPosition = errors.New("studio replay position requires a checkpoint")
+var ErrStudioReplayUpgrade = errors.New("studio editor must support trimmed replay")
 
 type StudioUpdate struct {
 	Sequence   int

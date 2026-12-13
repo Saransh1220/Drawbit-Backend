@@ -14,6 +14,28 @@ import (
 const studioGuestActive = ` FROM canvas_studio_rooms s JOIN canvas_studio_guests g ON g.room_id=s.id
 	WHERE s.id=$1 AND g.credential_digest=$2 AND g.expires_at>statement_timestamp() AND ` + studioActive
 
+func (r *Repository) SetStudioReplayCapability(ctx context.Context, room string, digest [32]byte, capable bool, after int) error {
+	return pgx.BeginFunc(ctx, r.pool, func(tx pgx.Tx) error {
+		var floor int
+		var previous *bool
+		if err := tx.QueryRow(ctx, `SELECT s.sync_floor,g.replay_ready`+studioGuestActive+` FOR SHARE OF s FOR UPDATE OF g`,
+			room, digest[:]).Scan(&floor, &previous); err != nil {
+			return studioMissing(err)
+		}
+		if !capable && after < floor {
+			return domain.ErrStudioReplayUpgrade
+		}
+		// A grant may have connections on multiple Go processes. Once a
+		// legacy socket has used it, a newer socket cannot make it safe to prune.
+		if previous != nil && (!*previous || capable == *previous) {
+			return nil
+		}
+		_, err := tx.Exec(ctx, `UPDATE canvas_studio_guests SET replay_ready=$3 WHERE room_id=$1 AND credential_digest=$2`,
+			room, digest[:], capable)
+		return err
+	})
+}
+
 func (r *Repository) WriteStudioCheckpoint(ctx context.Context, room string, manager domain.StudioManager, checkpoint domain.StudioCheckpoint) error {
 	return pgx.BeginFunc(ctx, r.pool, func(tx pgx.Tx) error {
 		var latest, current, floor int
@@ -33,7 +55,19 @@ func (r *Repository) WriteStudioCheckpoint(ctx context.Context, room string, man
 			return nil
 		}
 		digest := sha256.Sum256(previous)
-		if current > floor && current == checkpoint.Base && bytes.Equal(checkpoint.BaseDigest, digest[:]) {
+		prune := current > floor && current == checkpoint.Base && bytes.Equal(checkpoint.BaseDigest, digest[:])
+		if prune {
+			// Read after acquiring the room lock so an admission committed while
+			// this writer was waiting is visible before any history is removed.
+			var legacy bool
+			err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM canvas_studio_guests
+				WHERE room_id=$1 AND replay_ready IS DISTINCT FROM true AND expires_at>statement_timestamp())`, room).Scan(&legacy)
+			if err != nil {
+				return err
+			}
+			prune = !legacy
+		}
+		if prune {
 			var freed int
 			err = tx.QueryRow(ctx, `WITH removed AS (
 				DELETE FROM canvas_studio_updates WHERE room_id=$1 AND sequence<=$2

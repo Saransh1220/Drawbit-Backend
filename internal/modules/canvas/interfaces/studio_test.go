@@ -93,6 +93,9 @@ func (s *fakeStudioStore) ResumeStudio(_ context.Context, id string, digest [32]
 func (s *fakeStudioStore) RenewStudioAdmission(_ context.Context, _ string, _ [32]byte) (time.Time, error) {
 	return time.Time{}, s.err()
 }
+func (s *fakeStudioStore) SetStudioReplayCapability(_ context.Context, _ string, _ [32]byte, _ bool, _ int) error {
+	return s.err()
+}
 func (s *fakeStudioStore) LeaveStudio(_ context.Context, _ string, digest [32]byte) error {
 	s.digest = digest
 	return s.err()

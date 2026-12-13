@@ -135,7 +135,7 @@ func studioBusFresh(sent int64, now time.Time) bool {
 }
 
 func studioBusWire(wire studioWire) bool {
-	if wire.Secret != "" || wire.ID != "" || wire.After != 0 || wire.Sequence != 0 {
+	if wire.Secret != "" || wire.ID != "" || wire.After != 0 || wire.Sequence != 0 || wire.Recovery {
 		return false
 	}
 	switch wire.Type {

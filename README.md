@@ -89,9 +89,12 @@ ORDER BY created_at;
 ## Tests and coverage
 
 Studio checkpoint pruning is disabled by default. For local testing with the matching
-frontend and migration 000020 applied, set `DRAWBIT_STUDIO_PRUNING_ENABLED=true`.
-Enable it only where participants use the checkpoint-aware frontend and every
-backend process uses migration 000020.
+frontend and migration 000022 applied, set `DRAWBIT_STUDIO_PRUNING_ENABLED=true`.
+Disable pruning on every old writer before a rolling upgrade, and enable it after
+all backend processes run the recovery-capability check. A room with an unverified
+or legacy admission retains its full available history until that admission leaves
+or expires. Participants using an older frontend must update before joining a room
+that already has a retained replay floor.
 Only a host using a checkpoint-aware client can advance the retained history floor.
 Each room retains the previous encrypted checkpoint, its ordered tail, and digests of
 trimmed updates for idempotent retries. The retained tail is capped at 24 MiB or 16,384

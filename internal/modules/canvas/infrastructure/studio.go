@@ -150,9 +150,9 @@ func (r *Repository) JoinStudio(ctx context.Context, cmd domain.StudioJoin) (vie
 		var valid bool
 		// Check the link in SQL before taking the lock. Rotate/end and quota
 		// changes serialize on the same room row.
-		err := tx.QueryRow(ctx, `SELECT s.sealed_snapshot,s.includes_notes FROM canvas_studio_rooms s
+		err := tx.QueryRow(ctx, `SELECT s.sealed_snapshot,s.includes_notes,s.sync_floor FROM canvas_studio_rooms s
 			WHERE s.id=$1 AND s.link_digest=$2 AND `+studioActive+` FOR UPDATE OF s`,
-			cmd.RoomID, cmd.LinkDigest[:]).Scan(&ciphertext, &view.IncludesNotes)
+			cmd.RoomID, cmd.LinkDigest[:]).Scan(&ciphertext, &view.IncludesNotes, &view.ReplayFloor)
 		if err != nil {
 			return studioMissing(err)
 		}
@@ -163,6 +163,9 @@ func (r *Repository) JoinStudio(ctx context.Context, cmd domain.StudioJoin) (vie
 		}
 		if !valid {
 			return api.NewNotFound("Live session")
+		}
+		if view.ReplayFloor > 0 && !cmd.ReplayRequested {
+			return api.NewBadRequest("Update Drawbit to open this Studio room.")
 		}
 		if _, err = tx.Exec(ctx, `DELETE FROM canvas_studio_guests WHERE room_id=$1 AND expires_at <= statement_timestamp()`, cmd.RoomID); err != nil {
 			return err
@@ -195,11 +198,11 @@ func (r *Repository) JoinStudio(ctx context.Context, cmd domain.StudioJoin) (vie
 func (r *Repository) ResumeStudio(ctx context.Context, room string, digest [32]byte, snapshot bool) (view domain.StudioGuestView, err error) {
 	var ciphertext []byte
 	err = r.pool.QueryRow(ctx, `SELECT s.id::text,g.id::text,g.display_name,g.expires_at,s.includes_notes,CASE WHEN $3 THEN s.sealed_snapshot END,
-		coalesce(g.presence_id,g.id)::text
+		coalesce(g.presence_id,g.id)::text,s.sync_floor
 		FROM canvas_studio_rooms s JOIN canvas_studio_guests g ON g.room_id=s.id
 		WHERE s.id=$1 AND g.credential_digest=$2 AND g.expires_at > statement_timestamp()
 		  AND `+studioActive, room, digest[:], snapshot).Scan(&view.RoomID, &view.Guest.ID, &view.Guest.Name,
-		&view.Guest.ExpiresAt, &view.IncludesNotes, &ciphertext, &view.Guest.PresenceID)
+		&view.Guest.ExpiresAt, &view.IncludesNotes, &ciphertext, &view.Guest.PresenceID, &view.ReplayFloor)
 	if err != nil {
 		return view, studioMissing(err)
 	}

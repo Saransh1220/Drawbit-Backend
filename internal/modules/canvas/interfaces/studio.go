@@ -27,6 +27,7 @@ type StudioRepository interface {
 	EndStudio(context.Context, domain.StudioManager, string) error
 	JoinStudio(context.Context, domain.StudioJoin) (domain.StudioGuestView, error)
 	ResumeStudio(context.Context, string, [32]byte, bool) (domain.StudioGuestView, error)
+	SetStudioReplayCapability(context.Context, string, [32]byte, bool, int) error
 	RenewStudioAdmission(context.Context, string, [32]byte) (time.Time, error)
 	LeaveStudio(context.Context, string, [32]byte) error
 	StudioGuests(context.Context, domain.StudioManager, string) ([]domain.StudioGuest, error)
@@ -215,7 +216,8 @@ func (h *Handler) joinStudio(rooms StudioRepository, signedIn bool) http.Handler
 			response.Error(w, api.NewBadRequest("Expected a display name and a separate guest credential"))
 			return
 		}
-		cmd := domain.StudioJoin{RoomID: room, Name: name, LinkDigest: link, CredentialDigest: guest}
+		cmd := domain.StudioJoin{RoomID: room, Name: name, LinkDigest: link, CredentialDigest: guest,
+			ReplayRequested: r.URL.Query().Get("replay") == "2"}
 		if signedIn {
 			// One opaque roster identity per account and room, separate from tab admission.
 			cmd.PresenceID = uuid.NewSHA1(uuid.MustParse(room), []byte(owner(r))).String()
@@ -249,6 +251,10 @@ func (h *Handler) resumeStudio(rooms StudioRepository, snapshot bool) http.Handl
 		view, err := rooms.ResumeStudio(r.Context(), room, digest, snapshot)
 		if err != nil {
 			h.failure(w, r, "studio_resume", err)
+			return
+		}
+		if snapshot && view.ReplayFloor > 0 && r.URL.Query().Get("replay") != "2" {
+			response.Error(w, api.NewBadRequest("Update Drawbit to open this Studio room."))
 			return
 		}
 		response.OK(w, view)

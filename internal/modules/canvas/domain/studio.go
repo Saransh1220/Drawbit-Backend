@@ -50,6 +50,7 @@ type StudioJoin struct {
 	RoomID                       string
 	Name                         string
 	PresenceID                   string
+	ReplayRequested              bool
 	LinkDigest, CredentialDigest [32]byte
 }
 
@@ -58,6 +59,7 @@ type StudioGuestView struct {
 	Guest          StudioGuest `json:"participant"`
 	IncludesNotes  bool        `json:"includesNotes"`
 	SealedSnapshot string      `json:"sealedSnapshot,omitempty"`
+	ReplayFloor    int         `json:"-"`
 }
 
 func StudioSecretDigest(secret string) ([32]byte, bool) {

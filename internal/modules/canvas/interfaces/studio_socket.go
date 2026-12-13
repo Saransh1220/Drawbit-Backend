@@ -54,6 +54,7 @@ type studioWire struct {
 	Peer       string `json:"peer,omitempty"`
 	Presence   string `json:"presence,omitempty"`
 	Connection string `json:"connection,omitempty"`
+	Recovery   bool   `json:"recovery,omitempty"`
 }
 
 func (s *studioRelay) attach(room string, peer *studioPeer) bool {
@@ -146,7 +147,7 @@ func parseStudioFrame(frame studioWire) ([]byte, bool) {
 		return nil, false
 	}
 	if frame.Secret != "" || frame.After != 0 || frame.Sequence != 0 || frame.Name != "" || frame.Peer != "" ||
-		frame.Presence != "" || frame.Connection != "" ||
+		frame.Presence != "" || frame.Connection != "" || frame.Recovery ||
 		len(frame.Payload) < base64.RawURLEncoding.EncodedLen(29) ||
 		len(frame.Payload) > base64.RawURLEncoding.EncodedLen(limit) {
 		return nil, false
@@ -201,12 +202,20 @@ func (s *studioRelay) connect(w http.ResponseWriter, r *http.Request) {
 		conn.Close(websocket.StatusTryAgainLater, "Room is busy")
 		return
 	}
-	handshaking = false
-	<-s.handshakes
+	joined := false
 	defer func() {
 		s.remove(room, peer)
-		s.notify(room, studioWire{Type: "leave", Peer: peer.id, Connection: peer.connection})
+		if joined {
+			s.notify(room, studioWire{Type: "leave", Peer: peer.id, Connection: peer.connection})
+		}
 	}()
+	if err := s.store.SetStudioReplayCapability(handshake, room, digest, hello.Recovery, hello.After); err != nil {
+		conn.Close(studioSocketCode(err), "Room replay unavailable")
+		return
+	}
+	joined = true
+	handshaking = false
+	<-s.handshakes
 	conn.SetReadLimit(180_000)
 	s.serve(context.WithoutCancel(r.Context()), conn, room, digest, view.Guest, peer, hello.After)
 }
@@ -214,6 +223,9 @@ func (s *studioRelay) connect(w http.ResponseWriter, r *http.Request) {
 func studioSocketCode(err error) websocket.StatusCode {
 	if errors.Is(err, domain.ErrStudioReplayPosition) {
 		return 4010
+	}
+	if errors.Is(err, domain.ErrStudioReplayUpgrade) {
+		return websocket.StatusPolicyViolation
 	}
 	var failure *api.AppError
 	if errors.As(err, &failure) {

@@ -236,7 +236,7 @@ func TestStudioAdmissionWithPostgres(t *testing.T) {
 	t.Cleanup(func() { cleanupExec("DELETE FROM canvas_studio_rooms WHERE id=$1", draftID) })
 	admit := func(room, link, guest string, expected int) json.RawMessage {
 		t.Helper()
-		return request("POST", room+"/join", "", origin, map[string]string{
+		return request("POST", room+"/join?replay=2", "", origin, map[string]string{
 			"linkSecret": link, "guestSecret": guest, "displayName": " Guest One ",
 		}, expected)
 	}
@@ -263,12 +263,14 @@ func TestStudioAdmissionWithPostgres(t *testing.T) {
 	}
 	createBody["roomId"], createBody["linkSecret"] = secondID, randomSecret()
 	request("POST", rooms, host, origin, createBody, 201)
+	separateRoomSecret := randomSecret()
 	separateRoomTab := readPresence(request("POST", second+"/join/account", member, origin, map[string]string{
-		"linkSecret": createBody["linkSecret"].(string), "guestSecret": randomSecret(),
+		"linkSecret": createBody["linkSecret"].(string), "guestSecret": separateRoomSecret,
 	}, 200))
 	if separateRoomTab.PresenceID == accountTab.PresenceID {
 		t.Fatal("account presence identity correlated across rooms")
 	}
+	request("DELETE", second+"/admission", "Room "+separateRoomSecret, origin, nil, 204)
 	request("POST", room+"/participants", host, origin, nil, 200)
 	admit(second, link, guestSecret, 404)
 	admit(room, link, link, 400)
@@ -334,7 +336,12 @@ func TestStudioAdmissionWithPostgres(t *testing.T) {
 		t.Fatal(err)
 	}
 	nextCiphertext := base64.RawURLEncoding.EncodeToString(randomBytes(29))
-	request("PUT", checkpointPath, host, origin, map[string]any{"through": 2, "ciphertext": nextCiphertext}, 204)
+	if err := studioStore.SetStudioReplayCapability(ctx, roomID, guestDigest, true, 0); err != nil {
+		t.Fatal(err)
+	}
+	request("PUT", checkpointPath, host, origin, map[string]any{
+		"through": 2, "ciphertext": nextCiphertext, "base": 1, "baseDigest": randomSecret(),
+	}, 204)
 	request("PUT", checkpointPath, host, origin, body, 204)
 	latestCheckpoint := request("GET", checkpointRead, "Room "+guestSecret, origin, nil, 200)
 	var actual struct {
@@ -354,18 +361,38 @@ func TestStudioAdmissionWithPostgres(t *testing.T) {
 		}
 	}
 	thirdCiphertext := randomBytes(49)
+	legacySecret := randomSecret()
+	request("POST", room+"/join", "", origin, map[string]string{
+		"linkSecret": link, "guestSecret": legacySecret, "displayName": "Legacy guest",
+	}, 200)
+	legacyDigest, _ := canvasDomain.StudioSecretDigest(legacySecret)
+	for _, capable := range []bool{false, true} {
+		if err := studioStore.SetStudioReplayCapability(ctx, roomID, legacyDigest, capable, 0); err != nil {
+			t.Fatal(err)
+		}
+	}
+	nextBytes, _ := base64.RawURLEncoding.DecodeString(nextCiphertext)
+	nextDigest := sha256.Sum256(nextBytes)
 	request("PUT", checkpointPath, host, origin, map[string]any{
 		"through": 3, "ciphertext": base64.RawURLEncoding.EncodeToString(thirdCiphertext),
-		"base": 2, "baseDigest": randomSecret(),
+		"base": 2, "baseDigest": base64.RawURLEncoding.EncodeToString(nextDigest[:]),
 	}, 204)
 	if changes, _, err := studioStore.ReadStudioUpdates(ctx, roomID, guestDigest, 0); err != nil || len(changes) != 4 {
-		t.Fatalf("unverified checkpoint changed the replay floor: %v (%d updates)", err, len(changes))
+		t.Fatalf("a legacy grant lost its full replay: %v (%d updates)", err, len(changes))
 	}
+	request("DELETE", room+"/admission", "Room "+legacySecret, origin, nil, 204)
 	thirdDigest := sha256.Sum256(thirdCiphertext)
 	request("PUT", checkpointPath, host, origin, map[string]any{
 		"through": 4, "ciphertext": snapshot,
 		"base": 3, "baseDigest": base64.RawURLEncoding.EncodeToString(thirdDigest[:]),
 	}, 204)
+	request("POST", room+"/join", "", origin, map[string]string{
+		"linkSecret": link, "guestSecret": randomSecret(), "displayName": "Legacy guest",
+	}, 400)
+	request("POST", room+"/admission/resume", "Room "+guestSecret, origin, nil, 400)
+	if err := studioStore.SetStudioReplayCapability(ctx, roomID, guestDigest, false, 2); !errors.Is(err, canvasDomain.ErrStudioReplayUpgrade) {
+		t.Fatalf("legacy socket could replay below the retained floor: %v", err)
+	}
 	recovery := request("GET", checkpointRead+"?recovery=1", "Room "+guestSecret, origin, nil, 200)
 	if err := json.Unmarshal(recovery, &actual); err != nil || actual.Through != 3 ||
 		actual.Ciphertext != base64.RawURLEncoding.EncodeToString(thirdCiphertext) {
@@ -415,6 +442,9 @@ func TestStudioAdmissionWithPostgres(t *testing.T) {
 	admit(second, createBody["linkSecret"].(string), replaySecret, 200)
 	t.Run("full log preserves paginated replay", func(t *testing.T) {
 		digest, _ := canvasDomain.StudioSecretDigest(replaySecret)
+		if err := studioStore.SetStudioReplayCapability(ctx, secondID, digest, true, 0); err != nil {
+			t.Fatal(err)
+		}
 
 		const tailBytes = 29
 		packet := randomBytes(canvasDomain.StudioMaxUpdateBytes)
@@ -550,7 +580,7 @@ func TestStudioAdmissionWithPostgres(t *testing.T) {
 	}
 	request("POST", room+"/rotate-link", host, origin, map[string]any{"expectedGeneration": 1, "linkSecret": randomSecret()}, 404)
 	admit(room, link, randomSecret(), 404)
-	request("POST", room+"/admission/resume", "Room "+guestSecret, origin, nil, 200)
+	request("POST", room+"/admission/resume?replay=2", "Room "+guestSecret, origin, nil, 200)
 	request("DELETE", room+"/admission", "Room "+guestSecret, origin, nil, 204)
 	request("POST", room+"/admission/resume", "Room "+guestSecret, origin, nil, 404)
 	if _, err := studioStore.RenewStudioAdmission(ctx, roomID, guestDigest); err == nil {
