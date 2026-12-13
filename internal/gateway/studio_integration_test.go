@@ -20,6 +20,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/drawbit/backend/internal/modules/auth"
 	authDomain "github.com/drawbit/backend/internal/modules/auth/domain"
@@ -478,8 +479,43 @@ func TestStudioAdmissionWithPostgres(t *testing.T) {
 		}
 	})
 	request("DELETE", room, member, origin, nil, 404)
+	var originalRoomExpiry, nearGrantExpiry time.Time
+	if err := pool.QueryRow(ctx, "SELECT expires_at FROM canvas_studio_rooms WHERE id=$1", roomID).
+		Scan(&originalRoomExpiry); err != nil {
+		t.Fatal(err)
+	}
+	if err := pool.QueryRow(ctx, `UPDATE canvas_studio_guests SET expires_at=clock_timestamp()+interval '30 seconds'
+		WHERE room_id=$1 AND id=$2 RETURNING expires_at`, roomID, view.Guest.ID).
+		Scan(&nearGrantExpiry); err != nil {
+		t.Fatal(err)
+	}
+	request("POST", room+"/admission/status", "Room "+guestSecret, origin, nil, 200)
+	statusView, err := studioStore.ResumeStudio(ctx, roomID, guestDigest, false)
+	if err != nil || !statusView.Guest.ExpiresAt.Equal(nearGrantExpiry) {
+		t.Fatalf("status request changed the expiry: %s (%v)", statusView.Guest.ExpiresAt, err)
+	}
+	renewed, err := studioStore.RenewStudioAdmission(ctx, roomID, guestDigest)
+	if err != nil || !renewed.After(nearGrantExpiry.Add(13*time.Minute)) {
+		t.Fatalf("connected participant did not get a fresh lease: %s (%v)", renewed, err)
+	}
+	if _, err := studioStore.RenewStudioAdmission(ctx, secondID, guestDigest); err == nil {
+		t.Fatal("a grant was able to renew in a different room")
+	}
+	var roomCutoff time.Time
+	if err := pool.QueryRow(ctx, `UPDATE canvas_studio_rooms SET expires_at=clock_timestamp()+interval '2 minutes'
+		WHERE id=$1 RETURNING expires_at`, roomID).Scan(&roomCutoff); err != nil {
+		t.Fatal(err)
+	}
+	capped, err := studioStore.RenewStudioAdmission(ctx, roomID, guestDigest)
+	if err != nil || !capped.Equal(roomCutoff) {
+		t.Fatalf("renewal did not respect room expiry: %s vs %s (%v)", capped, roomCutoff, err)
+	}
+	exec("UPDATE canvas_studio_rooms SET expires_at=$2 WHERE id=$1", roomID, originalRoomExpiry)
 	exec("UPDATE canvas_studio_guests SET expires_at=statement_timestamp()-interval '1 second' WHERE room_id=$1 AND id=$2", roomID, view.Guest.ID)
 	request("POST", room+"/admission/resume", "Room "+guestSecret, origin, nil, 404)
+	if _, err := studioStore.RenewStudioAdmission(ctx, roomID, guestDigest); err == nil {
+		t.Fatal("an expired grant was revived")
+	}
 	admit(room, link, guestSecret, 200)
 
 	rotate := map[string]any{"expectedGeneration": 1, "linkSecret": replacement}
@@ -493,6 +529,9 @@ func TestStudioAdmissionWithPostgres(t *testing.T) {
 	request("POST", room+"/admission/resume", "Room "+guestSecret, origin, nil, 200)
 	request("DELETE", room+"/admission", "Room "+guestSecret, origin, nil, 204)
 	request("POST", room+"/admission/resume", "Room "+guestSecret, origin, nil, 404)
+	if _, err := studioStore.RenewStudioAdmission(ctx, roomID, guestDigest); err == nil {
+		t.Fatal("a revoked grant was revived")
+	}
 	activeGuest := randomSecret()
 	admit(room, replacement, activeGuest, 200)
 	for i := 1; i < canvasDomain.StudioGuestsPerRoom; i++ {
@@ -535,6 +574,10 @@ func TestStudioAdmissionWithPostgres(t *testing.T) {
 	request("DELETE", room, host, origin, nil, 204)
 	request("DELETE", room, host, origin, nil, 204)
 	request("POST", room+"/admission/resume", "Room "+activeGuest, origin, nil, 404)
+	activeDigest, _ := canvasDomain.StudioSecretDigest(activeGuest)
+	if _, err := studioStore.RenewStudioAdmission(ctx, roomID, activeDigest); err == nil {
+		t.Fatal("an ended room renewed a participant")
+	}
 	admit(room, replacement, randomSecret(), 404)
 	var storedChanges int
 	if err := pool.QueryRow(ctx, "SELECT count(*) FROM canvas_studio_updates WHERE room_id=$1", roomID).Scan(&storedChanges); err != nil || storedChanges != 0 {

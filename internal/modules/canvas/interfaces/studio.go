@@ -27,6 +27,7 @@ type StudioRepository interface {
 	EndStudio(context.Context, domain.StudioManager, string) error
 	JoinStudio(context.Context, domain.StudioJoin) (domain.StudioGuestView, error)
 	ResumeStudio(context.Context, string, [32]byte, bool) (domain.StudioGuestView, error)
+	RenewStudioAdmission(context.Context, string, [32]byte) (time.Time, error)
 	LeaveStudio(context.Context, string, [32]byte) error
 	StudioGuests(context.Context, domain.StudioManager, string) ([]domain.StudioGuest, error)
 	AppendStudioUpdate(context.Context, string, [32]byte, string, []byte) error

@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	authHTTP "github.com/drawbit/backend/internal/modules/auth/interfaces"
 	"github.com/drawbit/backend/internal/modules/canvas/application"
@@ -88,6 +89,9 @@ func (s *fakeStudioStore) JoinStudio(_ context.Context, cmd domain.StudioJoin) (
 func (s *fakeStudioStore) ResumeStudio(_ context.Context, id string, digest [32]byte, _ bool) (domain.StudioGuestView, error) {
 	s.digest = digest
 	return domain.StudioGuestView{RoomID: id}, s.err()
+}
+func (s *fakeStudioStore) RenewStudioAdmission(_ context.Context, _ string, _ [32]byte) (time.Time, error) {
+	return time.Time{}, s.err()
 }
 func (s *fakeStudioStore) LeaveStudio(_ context.Context, _ string, digest [32]byte) error {
 	s.digest = digest

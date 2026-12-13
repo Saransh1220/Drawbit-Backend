@@ -24,6 +24,22 @@ type socketTestStore struct {
 	people  map[[32]byte]domain.StudioGuest
 	updates []domain.StudioUpdate
 	floor   int
+	renewed chan [32]byte
+}
+
+func (s *socketTestStore) RenewStudioAdmission(_ context.Context, _ string, digest [32]byte) (time.Time, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	viewer, ok := s.people[digest]
+	if !ok || !viewer.ExpiresAt.After(time.Now()) {
+		return time.Time{}, api.NewNotFound("Live session")
+	}
+	viewer.ExpiresAt = time.Now().Add(15 * time.Minute)
+	s.people[digest] = viewer
+	if s.renewed != nil {
+		s.renewed <- digest
+	}
+	return viewer.ExpiresAt, nil
 }
 
 func (s *socketTestStore) ResumeStudio(_ context.Context, room string, digest [32]byte, _ bool) (domain.StudioGuestView, error) {
@@ -66,7 +82,7 @@ func TestStudioSocketChecksScopeAndRelaysOpaqueFrames(t *testing.T) {
 	secret := func(raw string) string {
 		encoded := base64.RawURLEncoding.EncodeToString([]byte(strings.Repeat(raw, 32)))
 		digest, _ := domain.StudioSecretDigest(encoded)
-		store.people[digest] = domain.StudioGuest{ID: uuid.NewString(), Name: raw, ExpiresAt: time.Now().Add(time.Minute)}
+		store.people[digest] = domain.StudioGuest{ID: uuid.NewString(), Name: raw, ExpiresAt: time.Now().Add(15 * time.Minute)}
 		return encoded
 	}
 	first, second, lagging := secret("a"), secret("b"), secret("d")
@@ -164,5 +180,46 @@ func TestStudioSocketChecksScopeAndRelaysOpaqueFrames(t *testing.T) {
 	store.mu.Unlock()
 	if _, _, err := a.Read(ctx); websocket.CloseStatus(err) != websocket.StatusPolicyViolation {
 		t.Fatalf("revoked socket: %v", err)
+	}
+}
+
+func TestStudioSocketRenewsIdleParticipant(t *testing.T) {
+	const origin = "http://localhost:3001"
+	ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
+	defer cancel()
+	secret := base64.RawURLEncoding.EncodeToString([]byte(strings.Repeat("r", 32)))
+	digest, _ := domain.StudioSecretDigest(secret)
+	guest := domain.StudioGuest{ID: uuid.NewString(), ExpiresAt: time.Now().Add(time.Minute)}
+	store := &socketTestStore{
+		people:  map[[32]byte]domain.StudioGuest{digest: guest},
+		renewed: make(chan [32]byte, 1),
+	}
+	relay := newStudioRelay(store)
+	router := chi.NewRouter()
+	router.With(studioOrigin([]string{origin})).Get("/{room}", relay.connect)
+	server := httptest.NewServer(router)
+	defer server.Close()
+	conn, _, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(server.URL, "http")+"/"+uuid.NewString(),
+		&websocket.DialOptions{HTTPHeader: http.Header{"Origin": []string{origin}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.CloseNow()
+	if err := wsjson.Write(ctx, conn, studioWire{Type: "join", Secret: secret}); err != nil {
+		t.Fatal(err)
+	}
+	var ready studioWire
+	if err := wsjson.Read(ctx, conn, &ready); err != nil || ready.Type != "ready" {
+		t.Fatalf("idle guest never joined: %s (%v)", ready.Type, err)
+	}
+	// Process control frames without sending any edits or presence messages.
+	idle := conn.CloseRead(ctx)
+	select {
+	case renewed := <-store.renewed:
+		if renewed != digest {
+			t.Fatal("renewed a different participant")
+		}
+	case <-idle.Done():
+		t.Fatal("idle participant's socket closed without renewing")
 	}
 }

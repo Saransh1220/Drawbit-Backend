@@ -15,6 +15,8 @@ import (
 	"github.com/go-chi/chi/v5"
 )
 
+const studioRenewLead = 5 * time.Minute
+
 type studioPeer struct {
 	id        string
 	wake      chan struct{}
@@ -191,7 +193,7 @@ func studioSocketCode(err error) websocket.StatusCode {
 }
 
 func (s *studioRelay) serve(parent context.Context, conn *websocket.Conn, room string, digest [32]byte, guest domain.StudioGuest, peer *studioPeer, after int) {
-	ctx, cancel := context.WithDeadline(parent, guest.ExpiresAt)
+	ctx, cancel := context.WithCancel(parent)
 	defer cancel()
 	acks := make(chan string, 16)
 	failure := make(chan websocket.StatusCode, 1)
@@ -232,6 +234,8 @@ func (s *studioRelay) serve(parent context.Context, conn *websocket.Conn, room s
 	}
 	ticker := time.NewTicker(2 * time.Second)
 	defer ticker.Stop()
+	expires := guest.ExpiresAt
+	renewAt := expires.Add(-studioRenewLead)
 	for {
 		var frame studioWire
 		select {
@@ -247,6 +251,45 @@ func (s *studioRelay) serve(parent context.Context, conn *websocket.Conn, room s
 		case frame = <-peer.awareness:
 		case <-peer.wake:
 		case <-ticker.C:
+		}
+		now := time.Now()
+		if !now.Before(renewAt) && now.Before(expires) {
+			// Browsers automatically answer WebSocket pings even while idle.
+			// A half-open connection must not keep its admission alive.
+			probe, stop := context.WithTimeout(ctx, 3*time.Second)
+			err := conn.Ping(probe)
+			stop()
+			if err != nil {
+				return
+			}
+			refresh, stop := context.WithTimeout(ctx, 3*time.Second)
+			renewed, err := s.store.RenewStudioAdmission(refresh, room, digest)
+			stop()
+			if err != nil {
+				conn.Close(studioSocketCode(err), "Room admission unavailable")
+				return
+			}
+			renewAt = renewed.Add(-studioRenewLead)
+			if !renewed.After(expires) {
+				// The room's own expiry caps renewal. No more pings are needed.
+				renewAt = renewed
+			}
+			expires = renewed
+		}
+		if !time.Now().Before(expires) {
+			// A second backend may already have renewed this same grant.
+			check, stop := context.WithTimeout(ctx, 3*time.Second)
+			view, err := s.store.ResumeStudio(check, room, digest, false)
+			stop()
+			if err != nil || !view.Guest.ExpiresAt.After(time.Now()) {
+				if err == nil {
+					err = api.NewNotFound("Live session")
+				}
+				conn.Close(studioSocketCode(err), "Room admission unavailable")
+				return
+			}
+			expires = view.Guest.ExpiresAt
+			renewAt = expires.Add(-studioRenewLead)
 		}
 		if frame.Type == "awareness" || frame.Type == "leave" {
 			// Recheck the recipient without re-reading durable history per cursor packet.

@@ -205,6 +205,22 @@ func (r *Repository) ResumeStudio(ctx context.Context, room string, digest [32]b
 	return view, nil
 }
 
+func (r *Repository) RenewStudioAdmission(ctx context.Context, room string, digest [32]byte) (expires time.Time, err error) {
+	// Take the room lock before touching the grant, in the same order as ending
+	// a room or appending an update. Recheck both expiries after waiting for it.
+	err = r.pool.QueryRow(ctx, `WITH active_room AS MATERIALIZED (
+		SELECT s.id,s.expires_at FROM canvas_studio_rooms s WHERE s.id=$1 AND `+studioActive+`
+		FOR SHARE OF s
+	)
+	UPDATE canvas_studio_guests g
+	SET expires_at=least(s.expires_at, clock_timestamp()+interval '15 minutes')
+	FROM active_room s
+	WHERE g.room_id=s.id AND g.credential_digest=$2 AND
+		g.expires_at>clock_timestamp() AND s.expires_at>clock_timestamp()
+	RETURNING g.expires_at`, room, digest[:]).Scan(&expires)
+	return expires, studioMissing(err)
+}
+
 func (r *Repository) LeaveStudio(ctx context.Context, room string, digest [32]byte) error {
 	_, err := r.pool.Exec(ctx, `DELETE FROM canvas_studio_guests WHERE room_id=$1 AND credential_digest=$2`, room, digest[:])
 	return err

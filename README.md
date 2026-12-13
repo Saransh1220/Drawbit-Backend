@@ -192,7 +192,7 @@ The host editor filters unshared notes and linked note content before encryption
 | `DELETE /{room}` | Host authority. Ends the room and removes its snapshot and guest grants. |
 | `POST /{room}/join` | `linkSecret`, `guestSecret`, `displayName`. Returns the participant and opaque room snapshot. |
 | `POST /{room}/join/account` | Participant Bearer token, `linkSecret`, and `guestSecret`. Uses the account profile name. |
-| `POST /{room}/admission/resume` | `Authorization: Room <guestSecret>`. Guest grants expire after 15 minutes at most. A linked source must still be available to the host. |
+| `POST /{room}/admission/resume` | `Authorization: Room <guestSecret>`. Resume uses an existing unexpired grant. A linked source must still be available to the host. |
 | `POST /{room}/admission/status` | The same Room credential, with admission metadata only. |
 | `POST /{room}/participants` | Host authority. Returns active admissions without invite or guest secrets. |
 | `DELETE /{room}/admission` | `Authorization: Room <guestSecret>`. Releases that guest grant. |
@@ -205,6 +205,11 @@ using an allowed origin. Its first frame presents the guest grant and the last
 applied sequence. The server checks admission at handshake, before committing
 an update, before replay, and before relaying presence. The guest grant and
 encryption key never go in the socket URL.
+
+Each grant starts with up to 15 minutes of access. A live WebSocket that answers
+a connection check renews it near expiry, including when the participant is idle.
+Renewal never extends the room's four-hour lifetime or revives an expired grant.
+HTTP status and resume requests do not renew disconnected participants.
 
 Clients seed their Yjs documents from the same encrypted source snapshot.
 Finished edits are sent as encrypted, idempotent updates with room-scoped IDs.
