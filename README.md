@@ -214,11 +214,26 @@ HTTP status and resume requests do not renew disconnected participants.
 Clients seed their Yjs documents from the same encrypted source snapshot.
 Finished edits are sent as encrypted, idempotent updates with room-scoped IDs.
 PostgreSQL assigns an ordered sequence for replay on join or reconnect.
-Presence and in-progress drawing are encrypted messages held only in the
-server process. Clients need to connect to the same process for remote
-cursors. A room can retain up to 16,384 updates or 24 MiB of encrypted
+Go processes use the existing Redis service to carry encrypted cursors and
+in-progress drawing across servers. Processes serving the same room must share
+PostgreSQL, Redis and the service signing configuration. Only active rooms
+subscribe. Relay messages are authenticated, room-bound, time-limited and
+never include admission secrets or room keys. Redis also signals that a
+durable update is ready. Peers still read it from PostgreSQL. Local sockets
+continue to share previews during an outage, and PostgreSQL polling keeps
+durable edits available. Cross-process awareness recovers on the next heartbeat.
+
+Signed-in tabs share one room-scoped roster identity while each tab keeps its
+own admission and connection. Guests remain distinct even if their names
+match. The 12-admission limit still counts each admitted tab. A missed leave
+event expires from the roster, and a delayed leave affects only its connection.
+
+A room can retain up to 16,384 updates or 24 MiB of encrypted
 updates, with a 128 KiB limit per update. The server removes the log when
 the host ends the room or the room expires.
 
 Room edits stay inside Studio. Publishing the room result to the original
 canvas or a new canvas is a separate operation.
+
+For Redis integration tests, point `DRAWBIT_TEST_REDIS_URL` at a disposable
+Redis instance in addition to the migrated PostgreSQL test database.

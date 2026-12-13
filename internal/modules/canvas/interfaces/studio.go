@@ -34,12 +34,13 @@ type StudioRepository interface {
 	ReadStudioUpdates(context.Context, string, [32]byte, int) ([]domain.StudioUpdate, int, error)
 }
 
-func (h *Handler) RegisterStudioRoutes(r chi.Router, auth func(http.Handler) http.Handler, origins []string, rooms StudioRepository, prune bool) {
+func (h *Handler) RegisterStudioRoutes(r chi.Router, auth func(http.Handler) http.Handler, origins []string, rooms StudioRepository, prune bool, bus *StudioBus) {
 	if h.service == nil {
 		return
 	}
 	limiter := middleware.NewIPRateLimiter(5, 20)
 	relay := newStudioRelay(rooms)
+	relay.bus = bus
 	draftLimit := middleware.NewIPRateLimiter(0.05, 4)
 	manage := studioManagement(auth)
 	r.Route("/live-sessions", func(r chi.Router) {
@@ -214,7 +215,12 @@ func (h *Handler) joinStudio(rooms StudioRepository, signedIn bool) http.Handler
 			response.Error(w, api.NewBadRequest("Expected a display name and a separate guest credential"))
 			return
 		}
-		result, err := rooms.JoinStudio(r.Context(), domain.StudioJoin{RoomID: room, Name: name, LinkDigest: link, CredentialDigest: guest})
+		cmd := domain.StudioJoin{RoomID: room, Name: name, LinkDigest: link, CredentialDigest: guest}
+		if signedIn {
+			// One opaque roster identity per account and room, separate from tab admission.
+			cmd.PresenceID = uuid.NewSHA1(uuid.MustParse(room), []byte(owner(r))).String()
+		}
+		result, err := rooms.JoinStudio(r.Context(), cmd)
 		if err != nil {
 			h.failure(w, r, "studio_join", err)
 			return

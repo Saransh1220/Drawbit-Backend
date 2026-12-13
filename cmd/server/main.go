@@ -9,6 +9,7 @@ import (
 	"github.com/drawbit/backend/internal/modules/auth"
 	"github.com/drawbit/backend/internal/modules/billing"
 	"github.com/drawbit/backend/internal/modules/canvas"
+	canvasHTTP "github.com/drawbit/backend/internal/modules/canvas/interfaces"
 	"github.com/drawbit/backend/internal/modules/workspace"
 	"github.com/drawbit/backend/internal/shared/config"
 	"github.com/drawbit/backend/internal/shared/database"
@@ -74,6 +75,7 @@ func main() {
 	// 6. Build HTTP Router
 	checkpointContext, stopCheckpoints := context.WithCancel(ctx)
 	defer stopCheckpoints()
+	canvasModule.SetStudioBus(canvasHTTP.NewStudioBus(checkpointContext, redisClient, cfg.Auth.JWTSecret))
 	go canvasModule.RunIdleCheckpoints(checkpointContext)
 	go canvasModule.RunStudioCleanup(checkpointContext)
 	go canvasModule.RunAssetCleanup(checkpointContext)

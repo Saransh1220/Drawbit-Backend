@@ -40,14 +40,16 @@ type StudioRoom struct {
 }
 
 type StudioGuest struct {
-	ID        string    `json:"participantId"`
-	Name      string    `json:"displayName"`
-	ExpiresAt time.Time `json:"expiresAt"`
+	ID         string    `json:"participantId"`
+	PresenceID string    `json:"presenceId,omitempty"`
+	Name       string    `json:"displayName"`
+	ExpiresAt  time.Time `json:"expiresAt"`
 }
 
 type StudioJoin struct {
 	RoomID                       string
 	Name                         string
+	PresenceID                   string
 	LinkDigest, CredentialDigest [32]byte
 }
 

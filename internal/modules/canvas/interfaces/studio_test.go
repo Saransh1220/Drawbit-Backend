@@ -57,7 +57,7 @@ func TestStudioCheckpointPruningGate(t *testing.T) {
 		store := &fakeStudioCheckpoints{}
 		h := NewHandler(&application.Service{}, slog.New(slog.NewTextHandler(io.Discard, nil)))
 		router := chi.NewRouter()
-		h.RegisterStudioRoutes(router, func(next http.Handler) http.Handler { return next }, []string{origin}, store, enabled)
+		h.RegisterStudioRoutes(router, func(next http.Handler) http.Handler { return next }, []string{origin}, store, enabled, nil)
 		req := httptest.NewRequest(http.MethodPut, path, bytes.NewReader(payload))
 		req.Header.Set("Origin", origin)
 		req.Header.Set("Content-Type", "application/json")
@@ -113,7 +113,7 @@ func TestStudioRouteBoundaries(t *testing.T) {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), authHTTP.ContextKeyUserID, "host")))
 		})
-	}, []string{origin}, store, false)
+	}, []string{origin}, store, false, nil)
 	roomID := uuid.NewString()
 	root := "/live-sessions"
 	room := root + "/" + roomID
@@ -190,7 +190,7 @@ func TestStudioRouteBoundaries(t *testing.T) {
 	request("DELETE", room, "Bearer owner", origin, nil, 404)
 
 	disabled := chi.NewRouter()
-	NewHandler(nil, h.logger).RegisterStudioRoutes(disabled, func(next http.Handler) http.Handler { return next }, []string{origin}, store, false)
+	NewHandler(nil, h.logger).RegisterStudioRoutes(disabled, func(next http.Handler) http.Handler { return next }, []string{origin}, store, false, nil)
 	w := httptest.NewRecorder()
 	disabled.ServeHTTP(w, httptest.NewRequest("POST", room+"/join", nil))
 	if w.Code != 404 {

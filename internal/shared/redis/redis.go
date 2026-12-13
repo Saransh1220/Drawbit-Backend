@@ -22,6 +22,7 @@ func NewClient(ctx context.Context, cfg config.RedisConfig, logger *slog.Logger)
 	opt.DialTimeout = 5 * time.Second
 	opt.ReadTimeout = 3 * time.Second
 	opt.WriteTimeout = 3 * time.Second
+	opt.ContextTimeoutEnabled = true
 
 	client := redis.NewClient(opt)
 

@@ -13,56 +13,75 @@ import (
 	"github.com/drawbit/backend/internal/modules/canvas/domain"
 	api "github.com/drawbit/backend/pkg/errors"
 	"github.com/go-chi/chi/v5"
+	"github.com/google/uuid"
 )
 
 const studioRenewLead = 5 * time.Minute
 
 type studioPeer struct {
-	id        string
-	wake      chan struct{}
-	awareness chan studioWire
+	id         string
+	connection string
+	wake       chan struct{}
+	awareness  chan studioWire
+}
+
+type studioLocalRoom struct {
+	peers  map[*studioPeer]struct{}
+	cancel context.CancelFunc
 }
 
 type studioRelay struct {
 	store      StudioRepository
+	bus        *StudioBus
 	mutex      sync.Mutex
-	rooms      map[string]map[*studioPeer]struct{}
+	rooms      map[string]*studioLocalRoom
 	handshakes chan struct{}
 	sockets    int
 }
 
 func newStudioRelay(store StudioRepository) *studioRelay {
-	return &studioRelay{store: store, rooms: make(map[string]map[*studioPeer]struct{}), handshakes: make(chan struct{}, 48)}
+	return &studioRelay{store: store, rooms: make(map[string]*studioLocalRoom), handshakes: make(chan struct{}, 48)}
 }
 
 type studioWire struct {
-	Type     string `json:"type"`
-	After    int    `json:"after,omitempty"`
-	Secret   string `json:"secret,omitempty"`
-	ID       string `json:"id,omitempty"`
-	Sequence int    `json:"sequence,omitempty"`
-	Payload  string `json:"payload,omitempty"`
-	Name     string `json:"name,omitempty"`
-	Peer     string `json:"peer,omitempty"`
+	Type       string `json:"type"`
+	After      int    `json:"after,omitempty"`
+	Secret     string `json:"secret,omitempty"`
+	ID         string `json:"id,omitempty"`
+	Sequence   int    `json:"sequence,omitempty"`
+	Payload    string `json:"payload,omitempty"`
+	Name       string `json:"name,omitempty"`
+	Peer       string `json:"peer,omitempty"`
+	Presence   string `json:"presence,omitempty"`
+	Connection string `json:"connection,omitempty"`
 }
 
 func (s *studioRelay) attach(room string, peer *studioPeer) bool {
 	s.mutex.Lock()
 	defer s.mutex.Unlock()
-	peers := s.rooms[room]
-	if s.sockets >= 256 || len(peers) >= domain.StudioGuestsPerRoom {
+	local := s.rooms[room]
+	if s.sockets >= 256 {
 		return false
 	}
-	for active := range peers {
-		if active.id == peer.id {
+	if local != nil {
+		if len(local.peers) >= domain.StudioGuestsPerRoom {
 			return false
 		}
+		for active := range local.peers {
+			if active.id == peer.id {
+				return false
+			}
+		}
+	} else {
+		local = &studioLocalRoom{peers: make(map[*studioPeer]struct{})}
+		s.rooms[room] = local
+		if s.bus != nil {
+			ctx, cancel := context.WithCancel(s.bus.ctx)
+			local.cancel = cancel
+			go s.bus.subscribe(ctx, room, func(event studioWire) { s.notifyLocal(room, local, event) })
+		}
 	}
-	if peers == nil {
-		peers = make(map[*studioPeer]struct{})
-		s.rooms[room] = peers
-	}
-	peers[peer] = struct{}{}
+	local.peers[peer] = struct{}{}
 	s.sockets++
 	return true
 }
@@ -70,23 +89,38 @@ func (s *studioRelay) attach(room string, peer *studioPeer) bool {
 func (s *studioRelay) remove(room string, peer *studioPeer) {
 	s.mutex.Lock()
 	defer s.mutex.Unlock()
-	delete(s.rooms[room], peer)
+	local := s.rooms[room]
+	delete(local.peers, peer)
 	s.sockets--
-	if len(s.rooms[room]) == 0 {
+	if len(local.peers) == 0 {
+		if local.cancel != nil {
+			local.cancel()
+		}
 		delete(s.rooms, room)
 	}
 }
 
-func (s *studioRelay) notify(room string, sender *studioPeer, event studioWire) {
+func (s *studioRelay) notify(room string, event studioWire) {
+	s.notifyLocal(room, nil, event)
+	if s.bus != nil {
+		s.bus.send(room, event)
+	}
+}
+
+func (s *studioRelay) notifyLocal(room string, subscribed *studioLocalRoom, event studioWire) {
 	s.mutex.Lock()
 	defer s.mutex.Unlock()
-	for peer := range s.rooms[room] {
+	local := s.rooms[room]
+	if local == nil || (subscribed != nil && local != subscribed) {
+		return
+	}
+	for peer := range local.peers {
 		if event.Type == "update" {
 			select {
 			case peer.wake <- struct{}{}:
 			default:
 			}
-		} else if peer != sender {
+		} else if peer.id != event.Peer {
 			select {
 			case peer.awareness <- event:
 			default:
@@ -112,6 +146,7 @@ func parseStudioFrame(frame studioWire) ([]byte, bool) {
 		return nil, false
 	}
 	if frame.Secret != "" || frame.After != 0 || frame.Sequence != 0 || frame.Name != "" || frame.Peer != "" ||
+		frame.Presence != "" || frame.Connection != "" ||
 		len(frame.Payload) < base64.RawURLEncoding.EncodedLen(29) ||
 		len(frame.Payload) > base64.RawURLEncoding.EncodedLen(limit) {
 		return nil, false
@@ -150,7 +185,9 @@ func (s *studioRelay) connect(w http.ResponseWriter, r *http.Request) {
 	var hello studioWire
 	err = wsjson.Read(handshake, conn, &hello)
 	digest, valid := domain.StudioSecretDigest(hello.Secret)
-	if err != nil || !valid || hello.Type != "join" || hello.After < 0 || hello.After > domain.StudioMaxSequence {
+	if err != nil || !valid || hello.Type != "join" || hello.After < 0 || hello.After > domain.StudioMaxSequence ||
+		hello.Peer != "" || hello.Presence != "" || hello.Connection != "" || hello.Name != "" ||
+		hello.ID != "" || hello.Payload != "" || hello.Sequence != 0 {
 		conn.Close(websocket.StatusPolicyViolation, "Room admission required")
 		return
 	}
@@ -159,7 +196,7 @@ func (s *studioRelay) connect(w http.ResponseWriter, r *http.Request) {
 		conn.Close(studioSocketCode(err), "Room admission unavailable")
 		return
 	}
-	peer := &studioPeer{id: view.Guest.ID, wake: make(chan struct{}, 1), awareness: make(chan studioWire, 12)}
+	peer := &studioPeer{id: view.Guest.ID, connection: uuid.NewString(), wake: make(chan struct{}, 1), awareness: make(chan studioWire, 12)}
 	if !s.attach(room, peer) {
 		conn.Close(websocket.StatusTryAgainLater, "Room is busy")
 		return
@@ -168,7 +205,7 @@ func (s *studioRelay) connect(w http.ResponseWriter, r *http.Request) {
 	<-s.handshakes
 	defer func() {
 		s.remove(room, peer)
-		s.notify(room, peer, studioWire{Type: "leave", Peer: peer.id})
+		s.notify(room, studioWire{Type: "leave", Peer: peer.id, Connection: peer.connection})
 	}()
 	conn.SetReadLimit(180_000)
 	s.serve(context.WithoutCancel(r.Context()), conn, room, digest, view.Guest, peer, hello.After)
@@ -344,14 +381,19 @@ func (s *studioRelay) receive(ctx context.Context, conn *websocket.Conn, room st
 			return
 		}
 		if frame.Type == "update" {
-			s.notify(room, peer, studioWire{Type: "update"})
+			s.notify(room, studioWire{Type: "update"})
 			select {
 			case acks <- frame.ID:
 			case <-ctx.Done():
 				return
 			}
 		} else {
-			s.notify(room, peer, studioWire{Type: "awareness", Payload: frame.Payload, Peer: guest.ID, Name: guest.Name})
+			presence := guest.PresenceID
+			if presence == "" {
+				presence = guest.ID
+			}
+			s.notify(room, studioWire{Type: "awareness", Payload: frame.Payload, Peer: guest.ID,
+				Name: guest.Name, Presence: presence, Connection: peer.connection})
 		}
 	}
 }

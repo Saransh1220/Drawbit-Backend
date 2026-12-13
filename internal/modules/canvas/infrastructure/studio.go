@@ -167,16 +167,17 @@ func (r *Repository) JoinStudio(ctx context.Context, cmd domain.StudioJoin) (vie
 		if _, err = tx.Exec(ctx, `DELETE FROM canvas_studio_guests WHERE room_id=$1 AND expires_at <= statement_timestamp()`, cmd.RoomID); err != nil {
 			return err
 		}
-		err = tx.QueryRow(ctx, `SELECT id::text,display_name,expires_at FROM canvas_studio_guests
+		err = tx.QueryRow(ctx, `SELECT id::text,display_name,expires_at,coalesce(presence_id,id)::text FROM canvas_studio_guests
 			WHERE room_id=$1 AND credential_digest=$2`, cmd.RoomID, cmd.CredentialDigest[:]).
-			Scan(&view.Guest.ID, &view.Guest.Name, &view.Guest.ExpiresAt)
+			Scan(&view.Guest.ID, &view.Guest.Name, &view.Guest.ExpiresAt, &view.Guest.PresenceID)
 		if errors.Is(err, pgx.ErrNoRows) {
-			err = tx.QueryRow(ctx, `INSERT INTO canvas_studio_guests (room_id,id,display_name,credential_digest,expires_at)
-				SELECT $1,$2,$3,$4,least(expires_at, statement_timestamp()+interval '15 minutes')
+			err = tx.QueryRow(ctx, `INSERT INTO canvas_studio_guests (room_id,id,display_name,credential_digest,expires_at,presence_id)
+				SELECT $1,$2,$3,$4,least(expires_at, statement_timestamp()+interval '15 minutes'),nullif($6,'')::uuid
 				FROM canvas_studio_rooms s WHERE s.id=$1 AND
 				(SELECT count(*) FROM canvas_studio_guests g WHERE g.room_id=s.id) < $5
-				RETURNING id::text,display_name,expires_at`, cmd.RoomID, uuid.NewString(), cmd.Name,
-				cmd.CredentialDigest[:], domain.StudioGuestsPerRoom).Scan(&view.Guest.ID, &view.Guest.Name, &view.Guest.ExpiresAt)
+				RETURNING id::text,display_name,expires_at,coalesce(presence_id,id)::text`, cmd.RoomID, uuid.NewString(), cmd.Name,
+				cmd.CredentialDigest[:], domain.StudioGuestsPerRoom, cmd.PresenceID).
+				Scan(&view.Guest.ID, &view.Guest.Name, &view.Guest.ExpiresAt, &view.Guest.PresenceID)
 			if errors.Is(err, pgx.ErrNoRows) {
 				return api.NewTooManyRequests("This live session is full")
 			}
@@ -193,11 +194,12 @@ func (r *Repository) JoinStudio(ctx context.Context, cmd domain.StudioJoin) (vie
 
 func (r *Repository) ResumeStudio(ctx context.Context, room string, digest [32]byte, snapshot bool) (view domain.StudioGuestView, err error) {
 	var ciphertext []byte
-	err = r.pool.QueryRow(ctx, `SELECT s.id::text,g.id::text,g.display_name,g.expires_at,s.includes_notes,CASE WHEN $3 THEN s.sealed_snapshot END
+	err = r.pool.QueryRow(ctx, `SELECT s.id::text,g.id::text,g.display_name,g.expires_at,s.includes_notes,CASE WHEN $3 THEN s.sealed_snapshot END,
+		coalesce(g.presence_id,g.id)::text
 		FROM canvas_studio_rooms s JOIN canvas_studio_guests g ON g.room_id=s.id
 		WHERE s.id=$1 AND g.credential_digest=$2 AND g.expires_at > statement_timestamp()
 		  AND `+studioActive, room, digest[:], snapshot).Scan(&view.RoomID, &view.Guest.ID, &view.Guest.Name,
-		&view.Guest.ExpiresAt, &view.IncludesNotes, &ciphertext)
+		&view.Guest.ExpiresAt, &view.IncludesNotes, &ciphertext, &view.Guest.PresenceID)
 	if err != nil {
 		return view, studioMissing(err)
 	}

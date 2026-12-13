@@ -23,6 +23,11 @@ type Module struct {
 	logger        *slog.Logger
 	objectStore   application.ObjectStore
 	studioPruning bool
+	studioBus     *interfaces.StudioBus
+}
+
+func (m *Module) SetStudioBus(bus *interfaces.StudioBus) {
+	m.studioBus = bus
 }
 
 func NewModule(pool *pgxpool.Pool, cfg config.CryptoConfig, logger *slog.Logger) (*Module, error) {
@@ -69,7 +74,7 @@ func (m *Module) RunIdleCheckpoints(ctx context.Context) {
 
 func (m *Module) RegisterRoutes(r chi.Router, auth func(http.Handler) http.Handler, origins []string) {
 	m.handler.RegisterRoutes(r, auth, m.plus)
-	m.handler.RegisterStudioRoutes(r, auth, origins, m.repo, m.studioPruning)
+	m.handler.RegisterStudioRoutes(r, auth, origins, m.repo, m.studioPruning, m.studioBus)
 }
 
 func (m *Module) RunStudioCleanup(ctx context.Context) {

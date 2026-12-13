@@ -182,6 +182,24 @@ func TestStudioAdmissionWithPostgres(t *testing.T) {
 	if !strings.Contains(string(withProfile), "Verified account") || strings.Contains(string(withProfile), "Spoofed") {
 		t.Fatal("account did not use verified profile name")
 	}
+	readPresence := func(data json.RawMessage) canvasDomain.StudioGuest {
+		t.Helper()
+		var joined canvasDomain.StudioGuestView
+		if err := json.Unmarshal(data, &joined); err != nil || joined.Guest.PresenceID == "" {
+			t.Fatalf("missing participant presence identity: %v", err)
+		}
+		return joined.Guest
+	}
+	accountTab := readPresence(withProfile)
+	anotherAccountTab := readPresence(request("POST", draftPath+"/join/account", member, origin,
+		map[string]string{"linkSecret": draftLink, "guestSecret": randomSecret()}, 200))
+	guestWithSameName := readPresence(request("POST", draftPath+"/join", "", origin,
+		map[string]string{"linkSecret": draftLink, "guestSecret": randomSecret(), "displayName": "Verified account"}, 200))
+	if accountTab.PresenceID != anotherAccountTab.PresenceID || accountTab.ID == anotherAccountTab.ID ||
+		accountTab.PresenceID == memberID || guestWithSameName.PresenceID == accountTab.PresenceID ||
+		guestWithSameName.PresenceID != guestWithSameName.ID {
+		t.Fatal("roster identity conflated guests, admissions, or account IDs")
+	}
 	request("POST", draftPath+"/participants", host, origin, nil, 404)
 	request("POST", draftPath+"/participants", "StudioHost "+draftHost, origin, nil, 200)
 	fileHash := sha256.Sum256([]byte("room image fixture"))
@@ -245,6 +263,12 @@ func TestStudioAdmissionWithPostgres(t *testing.T) {
 	}
 	createBody["roomId"], createBody["linkSecret"] = secondID, randomSecret()
 	request("POST", rooms, host, origin, createBody, 201)
+	separateRoomTab := readPresence(request("POST", second+"/join/account", member, origin, map[string]string{
+		"linkSecret": createBody["linkSecret"].(string), "guestSecret": randomSecret(),
+	}, 200))
+	if separateRoomTab.PresenceID == accountTab.PresenceID {
+		t.Fatal("account presence identity correlated across rooms")
+	}
 	request("POST", room+"/participants", host, origin, nil, 200)
 	admit(second, link, guestSecret, 404)
 	admit(room, link, link, 400)
