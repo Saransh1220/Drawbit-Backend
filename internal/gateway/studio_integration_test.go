@@ -294,6 +294,35 @@ func TestStudioAdmissionWithPostgres(t *testing.T) {
 	if _, _, err := studioStore.ReadStudioUpdates(ctx, secondID, guestDigest, 0); err == nil {
 		t.Fatal("room replay crossed rooms")
 	}
+	checkpointPath := room + "/checkpoint"
+	checkpointRead := room + "/admission/checkpoint"
+	body := map[string]any{"through": 1, "ciphertext": snapshot}
+	request("PUT", checkpointPath, "Room "+guestSecret, origin, body, 401)
+	request("PUT", checkpointPath, member, origin, body, 404)
+	request("GET", second+"/admission/checkpoint", "Room "+guestSecret, origin, nil, 404)
+	request("GET", checkpointRead, "Room "+randomSecret(), origin, nil, 404)
+	body["through"] = 2
+	request("PUT", checkpointPath, host, origin, body, 409)
+	body["through"] = 1
+	request("PUT", checkpointPath, host, origin, body, 204)
+	if err := studioStore.AppendStudioUpdate(ctx, roomID, guestDigest, uuid.NewString(), opaque); err != nil {
+		t.Fatal(err)
+	}
+	nextCiphertext := base64.RawURLEncoding.EncodeToString(randomBytes(29))
+	request("PUT", checkpointPath, host, origin, map[string]any{"through": 2, "ciphertext": nextCiphertext}, 204)
+	request("PUT", checkpointPath, host, origin, body, 204)
+	latestCheckpoint := request("GET", checkpointRead, "Room "+guestSecret, origin, nil, 200)
+	var actual struct {
+		Through    int    `json:"through"`
+		Ciphertext string `json:"ciphertext"`
+	}
+	if err := json.Unmarshal(latestCheckpoint, &actual); err != nil || actual.Through != 2 || actual.Ciphertext != nextCiphertext {
+		t.Fatalf("unexpected checkpoint: %s (%v)", latestCheckpoint, err)
+	}
+	historyBeforePruning, _, err := studioStore.ReadStudioUpdates(ctx, roomID, guestDigest, 0)
+	if err != nil || len(historyBeforePruning) != 2 {
+		t.Fatalf("publishing affected full replay: %v (%d updates)", err, len(historyBeforePruning))
+	}
 	replaySecret := randomSecret()
 	admit(second, createBody["linkSecret"].(string), replaySecret, 200)
 	t.Run("full log preserves paginated replay", func(t *testing.T) {
@@ -391,6 +420,7 @@ func TestStudioAdmissionWithPostgres(t *testing.T) {
 	exec("UPDATE users SET subscription_status='canceled' WHERE id=$1", owner)
 	admit(room, replacement, randomSecret(), 404)
 	request("POST", room+"/admission/resume", "Room "+activeGuest, origin, nil, 404)
+	request("GET", checkpointRead, "Room "+activeGuest, origin, nil, 404)
 	exec("UPDATE users SET subscription_status='active' WHERE id=$1", owner)
 	exec("UPDATE drawings SET deleted_at=statement_timestamp(),deleted_by=$2 WHERE id=$1", canvasID, owner)
 	request("POST", room+"/admission/resume", "Room "+activeGuest, origin, nil, 404)
@@ -427,6 +457,10 @@ func TestStudioAdmissionWithPostgres(t *testing.T) {
 	var storedChanges int
 	if err := pool.QueryRow(ctx, "SELECT count(*) FROM canvas_studio_updates WHERE room_id=$1", roomID).Scan(&storedChanges); err != nil || storedChanges != 0 {
 		t.Fatalf("ended room retained encrypted changes: %d %v", storedChanges, err)
+	}
+	var checkpointRetained bool
+	if err := pool.QueryRow(ctx, "SELECT checkpoint_ciphertext IS NOT NULL FROM canvas_studio_rooms WHERE id=$1", roomID).Scan(&checkpointRetained); err != nil || checkpointRetained {
+		t.Fatalf("ended room retained its checkpoint: %v %v", checkpointRetained, err)
 	}
 	var guestCount int
 	if err := pool.QueryRow(ctx, "SELECT count(*) FROM canvas_studio_guests WHERE room_id=$1", roomID).Scan(&guestCount); err != nil || guestCount != 0 {

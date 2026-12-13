@@ -12,3 +12,8 @@ type StudioUpdate struct {
 	ID         string
 	Ciphertext []byte
 }
+
+type StudioCheckpoint struct {
+	Through    int
+	Ciphertext []byte
+}

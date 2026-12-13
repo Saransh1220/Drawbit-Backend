@@ -123,7 +123,8 @@ func (r *Repository) EndStudio(ctx context.Context, manager domain.StudioManager
 	return pgx.BeginFunc(ctx, r.pool, func(tx pgx.Tx) error {
 		var ended string
 		err := tx.QueryRow(ctx, `UPDATE canvas_studio_rooms
-			SET ended_at=coalesce(ended_at,statement_timestamp()),sealed_snapshot=NULL,link_digest=NULL,sync_sequence=0,sync_bytes=0
+			SET ended_at=coalesce(ended_at,statement_timestamp()),sealed_snapshot=NULL,link_digest=NULL,
+				sync_sequence=0,sync_bytes=0,checkpoint_sequence=NULL,checkpoint_ciphertext=NULL
 			WHERE id=$2 AND (host_id=nullif($1,'') OR (host_id IS NULL AND host_digest=$3)) RETURNING id::text`, manager.AccountID, room, manager.Digest).Scan(&ended)
 		if err != nil {
 			return studioMissing(err)

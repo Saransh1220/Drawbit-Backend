@@ -45,6 +45,10 @@ func (h *Handler) RegisterStudioRoutes(r chi.Router, auth func(http.Handler) htt
 		r.Use(studioOrigin(origins))
 		r.Use(limiter.Limit)
 		r.Get("/{room}/socket", relay.connect)
+		if checkpoints, ok := rooms.(studioCheckpointStore); ok {
+			r.With(manage).Put("/{room}/checkpoint", h.writeStudioCheckpoint(checkpoints))
+			r.Get("/{room}/admission/checkpoint", h.readStudioCheckpoint(checkpoints))
+		}
 		if assets, ok := rooms.(studioAssetStore); ok {
 			r.With(manage).Put("/{room}/assets/{fileId}", h.putStudioAsset(assets, false))
 			r.Put("/{room}/admission/assets/{fileId}", h.putStudioAsset(assets, true))
