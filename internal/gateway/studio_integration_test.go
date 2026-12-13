@@ -10,6 +10,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -28,6 +29,7 @@ import (
 	canvasRepo "github.com/drawbit/backend/internal/modules/canvas/infrastructure"
 	"github.com/drawbit/backend/internal/modules/workspace"
 	"github.com/drawbit/backend/internal/shared/config"
+	api "github.com/drawbit/backend/pkg/errors"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -292,6 +294,78 @@ func TestStudioAdmissionWithPostgres(t *testing.T) {
 	if _, _, err := studioStore.ReadStudioUpdates(ctx, secondID, guestDigest, 0); err == nil {
 		t.Fatal("room replay crossed rooms")
 	}
+	replaySecret := randomSecret()
+	admit(second, createBody["linkSecret"].(string), replaySecret, 200)
+	t.Run("full log preserves paginated replay", func(t *testing.T) {
+		digest, _ := canvasDomain.StudioSecretDigest(replaySecret)
+
+		const tailBytes = 29
+		packet := randomBytes(canvasDomain.StudioMaxUpdateBytes)
+		firstID := uuid.NewString()
+		firstPacket := packet[:len(packet)-tailBytes]
+		if err := studioStore.AppendStudioUpdate(ctx, secondID, digest, firstID, firstPacket); err != nil {
+			t.Fatal(err)
+		}
+		wantCount := canvasDomain.StudioMaxLogBytes / len(packet)
+		for i := 1; i < wantCount; i++ {
+			if err := studioStore.AppendStudioUpdate(ctx, secondID, digest, uuid.NewString(), packet); err != nil {
+				t.Fatalf("append packet %d: %v", i+1, err)
+			}
+		}
+		rejectedID := uuid.NewString()
+		assertFull := func(id string, payload []byte) {
+			t.Helper()
+			appendErr := studioStore.AppendStudioUpdate(ctx, secondID, digest, id, payload)
+			var failure *api.AppError
+			if !errors.As(appendErr, &failure) || failure.HTTPStatus != http.StatusTooManyRequests {
+				t.Fatalf("expected a storage limit error, got %v", appendErr)
+			}
+		}
+		assertFull(rejectedID, packet[:tailBytes+1])
+		lastID := uuid.NewString()
+		if err := studioStore.AppendStudioUpdate(ctx, secondID, digest, lastID, packet[:tailBytes]); err != nil {
+			t.Fatalf("the rejected update consumed the remaining space: %v", err)
+		}
+		assertFull(rejectedID, packet[:tailBytes])
+		if err := studioStore.AppendStudioUpdate(ctx, secondID, digest, firstID, firstPacket); err != nil {
+			t.Fatalf("retry of an accepted update was rejected at capacity: %v", err)
+		}
+
+		replay := canvasRepo.NewRepository(pool)
+		var total int
+		for after := 0; after < wantCount+1; {
+			page, last, err := replay.ReadStudioUpdates(ctx, secondID, digest, after)
+			if err != nil || len(page) == 0 || last != wantCount+1 {
+				t.Fatalf("read after %d: %d updates, latest %d, error %v", after, len(page), last, err)
+			}
+			for _, update := range page {
+				after++
+				if update.Sequence != after || update.ID == rejectedID {
+					t.Fatalf("unexpected update at sequence %d: %d, %s", after, update.Sequence, update.ID)
+				}
+				wantPacket := packet
+				switch after {
+				case 1:
+					wantPacket = firstPacket
+					if update.ID != firstID {
+						t.Fatalf("first update ID changed: %s", update.ID)
+					}
+				case wantCount + 1:
+					wantPacket = packet[:tailBytes]
+					if update.ID != lastID {
+						t.Fatalf("last update ID changed: %s", update.ID)
+					}
+				}
+				if !bytes.Equal(update.Ciphertext, wantPacket) {
+					t.Fatalf("ciphertext changed at sequence %d", after)
+				}
+				total += len(update.Ciphertext)
+			}
+		}
+		if total != canvasDomain.StudioMaxLogBytes {
+			t.Fatalf("replayed %d bytes, want %d", total, canvasDomain.StudioMaxLogBytes)
+		}
+	})
 	request("DELETE", room, member, origin, nil, 404)
 	exec("UPDATE canvas_studio_guests SET expires_at=statement_timestamp()-interval '1 second' WHERE room_id=$1 AND id=$2", roomID, view.Guest.ID)
 	request("POST", room+"/admission/resume", "Room "+guestSecret, origin, nil, 404)
