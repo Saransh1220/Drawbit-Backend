@@ -860,6 +860,76 @@ func TestPersonalCanvasHTTPWithPostgres(t *testing.T) {
 		exec("UPDATE users SET subscription_status='canceled' WHERE id=$1", owner)
 		decode(do(router, "PUT", teamAssetPath, memberToken, "image/png", teamImage.String()), 402, "WORKSPACE_PLUS_REQUIRED")
 		exec("UPDATE users SET subscription_status='trialing' WHERE id=$1", owner)
+		t.Run("explicit private viewers", func(t *testing.T) {
+			id := uuid.NewString()
+			body := strings.Replace(strings.Replace(privateBody, newID, id, 1), "Team cloud fixture", "Explicit viewer fixture", 1)
+			teamRequest("POST", teamPath, staleFree, body, 201, "")
+			path := teamPath + "/" + id
+			viewers := path + "/viewers"
+			memberGrant := viewers + "/" + memberID
+			asset := path + "/assets/" + teamFile
+			decode(do(router, "PUT", asset, staleFree, "image/png", teamImage.String()), 200, "")
+			var unreferenced bytes.Buffer
+			if err := png.Encode(&unreferenced, image.NewRGBA(image.Rect(0, 0, 5, 6))); err != nil {
+				t.Fatal(err)
+			}
+			digest := sha256.Sum256(unreferenced.Bytes())
+			unreferencedAsset := path + "/assets/" + hex.EncodeToString(digest[:])
+			decode(do(router, "PUT", unreferencedAsset, staleFree, "image/png", unreferenced.String()), 200, "")
+			currentScene := fmt.Sprintf(`{"version":1,"elements":[{"id":"current","type":"image","fileId":%q}],"notes":[]}`, teamFile)
+			teamRequest("PUT", path, staleFree, save(1, uuid.NewString(), currentScene), 200, "")
+
+			grant := func(method string) {
+				t.Helper()
+				if result := do(teamRouter, method, memberGrant, staleFree, "", ""); result.Code != 204 {
+					t.Fatalf("%s private grant: %d %s", method, result.Code, result.Body.String())
+				}
+			}
+			teamRequest("PUT", memberGrant, adminToken, "", 404, "NOT_FOUND")
+			teamRequest("PUT", viewers+"/"+uuid.NewString(), staleFree, "", 404, "NOT_FOUND")
+			teamRequest("PUT", otherPath+"/"+id+"/viewers/"+memberID, staleFree, "", 404, "NOT_FOUND")
+			teamRequest("GET", path, memberToken, "", 404, "NOT_FOUND")
+			grant("PUT")
+			grant("PUT")
+			roster := do(teamRouter, "GET", viewers, staleFree, "", "")
+			if roster.Code != 200 || !strings.Contains(roster.Body.String(), memberID) {
+				t.Fatalf("owner could not list the grant: %d %s", roster.Code, roster.Body.String())
+			}
+			teamRequest("GET", viewers, memberToken, "", 404, "NOT_FOUND")
+			teamRequest("GET", path, memberToken, "", 200, "")
+			teamRequest("GET", path, adminToken, "", 404, "NOT_FOUND")
+			teamRequest("GET", path, outsider, "", 404, "NOT_FOUND")
+			teamRequest("GET", teamPath+"?folder="+private, memberToken, "", 404, "NOT_FOUND")
+			list := teamRequest("GET", teamPath+"?q=Explicit+viewer+fixture", memberToken, "", 200, "")
+			if len(list.Data.Items) != 1 || list.Data.Items[0].ID != id {
+				t.Fatalf("workspace list did not include only the granted private canvas: %+v", list.Data.Items)
+			}
+			teamRequest("PUT", path, memberToken, save(2, uuid.NewString(), scene), 404, "NOT_FOUND")
+			teamRequest("POST", path+"/versions", memberToken, nameBody, 404, "NOT_FOUND")
+			if result := do(router, "GET", asset, memberToken, "", ""); result.Code != 200 || !bytes.Equal(result.Body.Bytes(), teamImage.Bytes()) {
+				t.Fatalf("viewer could not read the current image: %d", result.Code)
+			}
+			decode(do(router, "GET", unreferencedAsset, memberToken, "", ""), 404, "NOT_FOUND")
+			decode(do(router, "PUT", asset, memberToken, "image/png", teamImage.String()), 404, "NOT_FOUND")
+			grant("DELETE")
+			grant("DELETE")
+			teamRequest("GET", path, memberToken, "", 404, "NOT_FOUND")
+			decode(do(router, "GET", asset, memberToken, "", ""), 404, "NOT_FOUND")
+
+			grant("PUT")
+			exec("UPDATE workspace_members SET status='suspended' WHERE workspace_id=$1 AND user_id=$2", team, memberID)
+			teamRequest("GET", path, memberToken, "", 404, "NOT_FOUND")
+			exec("UPDATE workspace_members SET status='active' WHERE workspace_id=$1 AND user_id=$2", team, memberID)
+			teamRequest("GET", path, memberToken, "", 404, "NOT_FOUND")
+			grant("PUT")
+			exec("DELETE FROM workspace_members WHERE workspace_id=$1 AND user_id=$2", team, memberID)
+			exec("INSERT INTO workspace_members (workspace_id,user_id,role) VALUES ($1,$2,'member')", team, memberID)
+			teamRequest("GET", path, memberToken, "", 404, "NOT_FOUND")
+			grant("PUT")
+			exec("UPDATE drawings SET folder_id=$2 WHERE id=$1", id, shared)
+			exec("UPDATE drawings SET folder_id=$2 WHERE id=$1", id, private)
+			teamRequest("GET", path, memberToken, "", 404, "NOT_FOUND")
+		})
 		memberWrite := save(1, uuid.NewString(), richScene)
 		teamRequest("PUT", teamPath+"/"+publicID, memberToken, memberWrite, 200, "")
 		teamRequest("PUT", teamPath+"/"+publicID, memberToken, memberWrite, 200, "")

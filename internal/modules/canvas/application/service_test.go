@@ -18,6 +18,16 @@ import (
 
 const emptyScene = `{"version":1,"elements":[],"notes":[]}`
 
+func TestPrivateViewerScopeValidation(t *testing.T) {
+	service := &Service{}
+	ctx := context.Background()
+	actor, workspace, canvas := uuid.NewString(), uuid.NewString(), uuid.NewString()
+	_, err := service.ListPrivateViewers(ctx, actor, workspace, "bad-id")
+	codeIs(t, err, "NOT_FOUND")
+	codeIs(t, service.SetPrivateViewer(ctx, actor, workspace, canvas, actor, true), "NOT_FOUND")
+	codeIs(t, service.SetPrivateViewer(ctx, actor, workspace, canvas, "bad-id", false), "NOT_FOUND")
+}
+
 func codeIs(t *testing.T, err error, code string) {
 	t.Helper()
 	var public *appErrors.AppError

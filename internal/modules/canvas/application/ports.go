@@ -20,6 +20,8 @@ type Repository interface {
 }
 
 type TeamRepository interface {
+	ListPrivateViewers(context.Context, string, string, string) ([]string, error)
+	SetPrivateViewer(context.Context, string, string, string, string, bool) error
 	OpenTeam(context.Context, string, string, string) (domain.TeamMetadata, domain.Drawing, error)
 	ListTeam(context.Context, string, string, string, domain.PageQuery) ([]domain.TeamMetadata, error)
 	TeamHistoryDrawing(context.Context, string, string, string) (domain.Drawing, error)

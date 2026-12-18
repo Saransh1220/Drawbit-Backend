@@ -17,13 +17,16 @@ const teamWorkspace = ` FROM workspaces w
 
 const teamMembership = `w.id=$2 AND (w.owner_id=$1 OR m.user_id IS NOT NULL)`
 
-// A private folder cannot be made visible through canvas metadata. A private
-// flag on an older canvas also stays private until a placement write sets it.
+const teamCanvasPublic = `f.visibility='public' AND d.visibility='public' AND d.folder_visibility='public'`
+
+// Explicit viewers still need a current workspace membership. Legacy JSON
+// fields do not authorize access.
 const teamCanvasScope = teamWorkspace + `
  JOIN drawings d ON d.workspace_id=w.id
  JOIN folders f ON f.id=d.folder_id AND f.workspace_id=w.id
  WHERE ` + teamMembership + `
- AND (w.owner_id=$1 OR (f.visibility='public' AND d.visibility='public' AND d.folder_visibility='public'))
+ AND (w.owner_id=$1 OR (` + teamCanvasPublic + `) OR (d.user_id=w.owner_id AND EXISTS (
+   SELECT 1 FROM canvas_private_viewers v WHERE v.canvas_id=d.id AND v.workspace_id=w.id AND v.user_id=m.user_id)))
  AND d.encryption_mode='rest' AND d.rest_cipher_format='` + crypto.Format + `'
  AND d.elements_encrypted IS NOT NULL AND d.rest_key_id IS NOT NULL`
 
@@ -31,7 +34,7 @@ const teamCanvas = teamCanvasScope + " AND d.deleted_at IS NULL"
 
 const teamMetadataColumns = `d.id,d.user_id,d.created_by,d.title,d.created_by_name,d.updated_by_name,
  d.revision,d.created_at,d.updated_at,w.id,f.id,
- CASE WHEN f.visibility='public' AND d.visibility='public' AND d.folder_visibility='public'
+ CASE WHEN ` + teamCanvasPublic + `
       THEN 'public' ELSE 'private' END`
 
 func teamMetadataFields(item *domain.TeamMetadata) []any {
@@ -57,7 +60,7 @@ func (r *Repository) ListTeam(ctx context.Context, actor, workspace, folder stri
 		scope = teamCanvasScope + " AND w.owner_id=$1 AND d.user_id=$1 AND d.deleted_at IS NOT NULL"
 	}
 	rows, err := r.pool.Query(ctx, `SELECT `+teamMetadataColumns+scope+`
- AND ($3='' OR f.id=$3)
+ AND ($3='' OR (f.id=$3 AND (w.owner_id=$1 OR f.visibility='public')))
  AND ($4='' OR strpos(lower(d.title),lower($4))>0)
  AND ($5::timestamptz IS NULL OR d.updated_at >= $5)
  AND ($6::timestamptz IS NULL OR (d.updated_at,d.id)<($6,$7))

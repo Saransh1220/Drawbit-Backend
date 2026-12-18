@@ -355,6 +355,22 @@ func (s *Service) GetAsset(
 	if err != nil {
 		return domain.Asset{}, nil, err
 	}
+	if !allowed && workspaceID != "" {
+		// A private viewer may read only images in the current authorized scene.
+		_, payload, err := s.OpenTeam(ctx, actor, workspaceID, canvasID)
+		if err != nil {
+			return domain.Asset{}, nil, err
+		}
+		ids, err := sceneAssetIDs(payload)
+		if err != nil {
+			return domain.Asset{}, nil, err
+		}
+		for _, id := range ids {
+			if id == fileID {
+				return s.openAsset(ctx, canvasID, fileID)
+			}
+		}
+	}
 	if !allowed {
 		return domain.Asset{}, nil, appErrors.NewNotFound("Asset")
 	}

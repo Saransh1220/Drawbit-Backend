@@ -1,0 +1,5 @@
+DROP TRIGGER revoke_canvas_viewers_on_membership_loss ON workspace_members;
+DROP FUNCTION revoke_canvas_viewers_on_membership_loss();
+DROP TRIGGER revoke_canvas_viewers_on_placement_change ON drawings;
+DROP FUNCTION revoke_canvas_viewers_on_placement_change();
+DROP TABLE canvas_private_viewers;

@@ -84,7 +84,8 @@ func (r *Repository) CanAccessPersonalAsset(ctx context.Context, owner, canvasID
 
 func (r *Repository) CanReadTeamAsset(ctx context.Context, actor, workspaceID, canvasID string) (bool, error) {
 	var ok bool
-	err := r.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1`+teamCanvas+` AND d.id = $3)`, actor, workspaceID, canvasID).Scan(&ok)
+	err := r.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1`+teamCanvas+` AND d.id=$3
+	 AND (w.owner_id=$1 OR (`+teamCanvasPublic+`)))`, actor, workspaceID, canvasID).Scan(&ok)
 	return ok, err
 }
 
