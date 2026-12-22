@@ -1,6 +1,11 @@
 package application
 
-import "testing"
+import (
+	"context"
+	"testing"
+
+	"github.com/drawbit/backend/internal/modules/ai/domain"
+)
 
 func TestDiagramFlowPreviewsCompleteLabeledNodes(t *testing.T) {
 	content := `{"n":[{"t":"User","k":"terminal"},{"t":"Valid input?",`
@@ -25,5 +30,24 @@ func TestDiagramFlowValidatesLabelsAndEndpoints(t *testing.T) {
 		if _, err := completeFlow(bad); err == nil {
 			t.Fatalf("accepted invalid diagram %s", bad)
 		}
+	}
+}
+
+type flowStreamFunc func(context.Context, domain.ProviderRequest, func(string) error) (domain.ProviderResponse, error)
+
+func (f flowStreamFunc) Stream(ctx context.Context, req domain.ProviderRequest, emit func(string) error) (domain.ProviderResponse, error) {
+	return f(ctx, req, emit)
+}
+
+func TestDiagramStreamUsesConfiguredOutputBudget(t *testing.T) {
+	const budget = 2048
+	provider := flowStreamFunc(func(_ context.Context, req domain.ProviderRequest, _ func(string) error) (domain.ProviderResponse, error) {
+		if req.MaxTokens != budget {
+			t.Fatalf("provider received %d output tokens, want %d", req.MaxTokens, budget)
+		}
+		return domain.ProviderResponse{}, nil
+	})
+	if _, err := streamFlow(t.Context(), provider, domain.ProviderRequest{MaxTokens: budget}, func(StreamUpdate) error { return nil }); err != nil {
+		t.Fatal(err)
 	}
 }

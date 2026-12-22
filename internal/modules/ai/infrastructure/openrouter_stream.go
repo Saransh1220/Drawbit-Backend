@@ -69,7 +69,7 @@ func readOpenRouterStream(body io.Reader, emit func(string) error) (domain.Provi
 		switch choice.FinishReason {
 		case "", "stop":
 		case "length":
-			return domain.ProviderResponse{}, invalidStreamOutput("length", "The model ran out of room. Try asking for fewer steps.")
+			return domain.ProviderResponse{}, invalidStreamOutput("length", "Response limit reached. Retry or ask for fewer steps.")
 		case "content_filter":
 			return domain.ProviderResponse{}, invalidStreamOutput("filtered", "The model blocked this result. Try rephrasing the prompt.")
 		default:

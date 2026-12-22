@@ -96,7 +96,6 @@ func completeFlow(content string) (*domain.FlowDiagram, error) {
 }
 
 func streamFlow(ctx context.Context, generator streamingGenerator, req domain.ProviderRequest, emit func(StreamUpdate) error) (domain.ProviderResponse, error) {
-	req.MaxTokens = min(req.MaxTokens, 950)
 	req.SchemaName = "drawbit_canvas_flow"
 	text := map[string]any{"type": "string"}
 	index := map[string]any{"type": "integer"}
