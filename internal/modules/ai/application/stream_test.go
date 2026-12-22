@@ -1,8 +1,11 @@
 package application
 
 import (
-	"github.com/drawbit/backend/internal/modules/ai/domain"
+	"context"
+	"strings"
 	"testing"
+
+	"github.com/drawbit/backend/internal/modules/ai/domain"
 )
 
 func TestSketchPreviewRequiresCompleteValidatedShapes(t *testing.T) {
@@ -29,5 +32,43 @@ func TestFinalLabelEditsAreScoped(t *testing.T) {
 		if _, err := completeLabelEdits(req, bad); err == nil {
 			t.Fatalf("accepted %s", bad)
 		}
+	}
+}
+
+type fakeTextStreamer struct {
+	chunks []string
+	last   domain.ProviderRequest
+}
+
+func (f *fakeTextStreamer) Stream(_ context.Context, req domain.ProviderRequest, emit func(string) error) (domain.ProviderResponse, error) {
+	f.last = req
+	for _, chunk := range f.chunks {
+		if err := emit(chunk); err != nil {
+			return domain.ProviderResponse{}, err
+		}
+	}
+	return domain.ProviderResponse{Content: strings.Join(f.chunks, ""), FinishReason: "stop"}, nil
+}
+
+func TestDetailedNoteStreamAllowsMarkdownUpToLimit(t *testing.T) {
+	longMarkdown := "## Overview\n\n" + strings.Repeat("Circuit breaker isolates downstream failures. ", 120)
+	if len(longMarkdown) <= domain.MaxAnswerBytes || len(longMarkdown) > domain.MaxMarkdownBytes {
+		t.Fatalf("fixture size %d out of expected range", len(longMarkdown))
+	}
+	streamer := &fakeTextStreamer{chunks: []string{longMarkdown[:2000], longMarkdown[2000:]}}
+	var streamed strings.Builder
+	req := domain.GenerateRequest{Mode: domain.ModeNodeDocs, DetailedNote: true, SelectedNodeIDs: []string{"object-1"}}
+	_, err := streamProvider(context.Background(), streamer, domain.ProviderRequest{Mode: domain.ModeNodeDocs}, req, func(u StreamUpdate) error {
+		streamed.WriteString(u.Text)
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if !streamer.last.PlainText || !strings.Contains(streamer.last.SystemPrompt, "Markdown note") {
+		t.Fatalf("expected plain-text Markdown prompt, got %+v", streamer.last)
+	}
+	if streamed.String() != longMarkdown {
+		t.Fatalf("streamed length %d != %d", streamed.Len(), len(longMarkdown))
 	}
 }

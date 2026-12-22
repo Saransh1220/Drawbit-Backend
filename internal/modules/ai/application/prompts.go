@@ -37,7 +37,9 @@ Return ONLY valid JSON matching the requested schema. No markdown fences, no com
 Rules:
 - Produce one Markdown documentation entry in "nodeDocs" for each ID listed in selectedNodeIds.
 - Never include nodeIds outside selectedNodeIds and never repeat a nodeId.
-- Write concise, accurate technical Markdown explaining each node's role and its relationships from the provided edges.
+- Use ALL supplied nodes and edges (including edge labels) as diagram context to infer the system domain before documenting each selected node.
+- Explain each node's actual role, incoming connections, and outgoing connections in that system or workflow. Never define terms generically out of context or describe shape geometry (do not say "a rectangle labeled...").
+- Write concise, accurate technical Markdown.
 - Do NOT emit raw HTML tags, scripts, external images, URLs with javascript:/data:/vbscript: schemes.`
 )
 

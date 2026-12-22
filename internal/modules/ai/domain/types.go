@@ -48,7 +48,7 @@ const (
 	MaxAnswerBytes       = 4000
 	MaxNodeDocsCount     = 25
 	MaxRetryAfterSeconds = 3600
-	PendingLeaseTTL      = 35 * time.Second
+	PendingLeaseTTL      = 60 * time.Second
 	ReplayPayloadTTL     = 5 * time.Minute
 	ReceiptRetentionTTL  = 24 * time.Hour
 	ReplayAADPrefix      = "drawbit:ai:replay:v1:"
@@ -73,6 +73,7 @@ type EdgeInput struct {
 
 type GenerateRequest struct {
 	SelectionEdit   bool            `json:"selectionEdit,omitempty"`
+	DetailedNote    bool            `json:"detailedNote,omitempty"`
 	RequestID       string          `json:"requestId"`
 	Mode            Mode            `json:"mode"`
 	Prompt          string          `json:"prompt,omitempty"`

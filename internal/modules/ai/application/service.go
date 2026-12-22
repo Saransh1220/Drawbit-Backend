@@ -98,13 +98,29 @@ func (s *Service) generate(ctx context.Context, userID string, rawReq domain.Gen
 	if rawReq.SelectionEdit && (emit == nil || rawReq.Mode != domain.ModeNodeDocs) {
 		return GenerateOutcome{}, domain.ErrInvalidRequest("Selection edits require a canvas stream.")
 	}
+	if rawReq.DetailedNote && (emit == nil || rawReq.Mode != domain.ModeNodeDocs || rawReq.SelectionEdit) {
+		return GenerateOutcome{}, domain.ErrInvalidRequest("Detailed notes require a node documentation stream.")
+	}
 	req, err := domain.ValidateRequest(rawReq)
 	if err != nil {
 		s.logOutcome(rawReq.RequestID, rawReq.Mode, started, "invalid_request", 400, false, false)
 		return GenerateOutcome{}, err
 	}
 
-	deadlineCtx, cancelDeadline := context.WithTimeout(ctx, s.cfg.RequestDeadline)
+	requestDeadline := s.cfg.RequestDeadline
+	providerTimeout := s.cfg.ProviderTimeout
+	if providerTimeout <= 0 {
+		providerTimeout = 19 * time.Second
+	}
+	if rawReq.DetailedNote {
+		if requestDeadline < 42*time.Second {
+			requestDeadline = 42 * time.Second
+		}
+		if providerTimeout < 35*time.Second {
+			providerTimeout = 35 * time.Second
+		}
+	}
+	deadlineCtx, cancelDeadline := context.WithTimeout(ctx, requestDeadline)
 	defer cancelDeadline()
 
 	streamer, streamSupported := s.generator.(streamingGenerator)
@@ -114,6 +130,9 @@ func (s *Service) generate(ctx context.Context, userID string, rawReq domain.Gen
 	fp := req.Fingerprint()
 	if req.SelectionEdit {
 		fp = sha256.Sum256(append([]byte("label-edit:"), fp[:]...))
+	}
+	if req.DetailedNote {
+		fp = sha256.Sum256(append([]byte("detailed-note:v1:"), fp[:]...))
 	}
 	if emit != nil {
 		fp = sha256.Sum256(append([]byte("canvas-stream:v1:"), fp[:]...))
@@ -144,10 +163,6 @@ func (s *Service) generate(ctx context.Context, userID string, rawReq domain.Gen
 	systemPrompt, userPrompt := buildPrompts(req)
 	schemaName, jsonSchema := schemaForMode(req.Mode)
 
-	providerTimeout := s.cfg.ProviderTimeout
-	if providerTimeout <= 0 {
-		providerTimeout = 19 * time.Second
-	}
 	providerCtx, cancelProvider := context.WithTimeout(deadlineCtx, providerTimeout)
 	defer cancelProvider()
 
@@ -185,7 +200,11 @@ func (s *Service) generate(ctx context.Context, userID string, rawReq domain.Gen
 		validated.Edits, err = completeLabelEdits(req, providerResp.Content)
 	} else if emit != nil && req.Mode == domain.ModeNodeDocs {
 		validated.RequestID = req.RequestID
-		validated.Answer, err = domain.ValidateAnswer(providerResp.Content)
+		if req.DetailedNote {
+			validated.Markdown, err = domain.ValidateMarkdown(providerResp.Content)
+		} else {
+			validated.Answer, err = domain.ValidateAnswer(providerResp.Content)
+		}
 	} else {
 		validated, err = domain.ValidateAndBuildResponse(req, providerResp.Content)
 	}

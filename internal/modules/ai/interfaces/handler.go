@@ -9,6 +9,7 @@ import (
 	"mime"
 	"net/http"
 	"strconv"
+	"time"
 
 	"github.com/drawbit/backend/internal/modules/ai/application"
 	"github.com/drawbit/backend/internal/modules/ai/domain"
@@ -96,6 +97,9 @@ func (h *Handler) run(w http.ResponseWriter, r *http.Request, stream bool) {
 
 func (h *Handler) runStream(w http.ResponseWriter, r *http.Request, userID string, req domain.GenerateRequest) {
 	controller := http.NewResponseController(w)
+	if req.DetailedNote {
+		_ = controller.SetWriteDeadline(time.Now().Add(50 * time.Second))
+	}
 	sequence := 0
 	send := func(kind string, value any) error {
 		data, err := json.Marshal(value)

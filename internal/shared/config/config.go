@@ -276,7 +276,7 @@ func Load() (*Config, error) {
 			GlobalConcurrency:       getEnvAsInt("AI_GLOBAL_CONCURRENCY", 4),
 			MaxOutputTokensDiagram:  getEnvAsInt("AI_MAX_TOKENS_DIAGRAM", 2048),
 			MaxOutputTokensSketch:   getEnvAsInt("AI_MAX_TOKENS_SKETCH", 2048),
-			MaxOutputTokensNodeDocs: getEnvAsInt("AI_MAX_TOKENS_NODE_DOCS", 2048),
+			MaxOutputTokensNodeDocs: getEnvAsInt("AI_MAX_TOKENS_NODE_DOCS", 3072),
 			RequestDeadline:         getEnvAsDuration("AI_REQUEST_DEADLINE", 24*time.Second),
 			ProviderTimeout:         getEnvAsDuration("AI_PROVIDER_TIMEOUT", 19*time.Second),
 		},
