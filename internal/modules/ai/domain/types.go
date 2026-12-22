@@ -156,7 +156,24 @@ type LabelEdit struct {
 	Label  string `json:"label"`
 }
 
+type FlowNode struct {
+	Label string `json:"label"`
+	Kind  string `json:"kind"`
+}
+
+type FlowEdge struct {
+	From  int    `json:"from"`
+	To    int    `json:"to"`
+	Label string `json:"label"`
+}
+
+type FlowDiagram struct {
+	Nodes []FlowNode `json:"nodes"`
+	Edges []FlowEdge `json:"edges"`
+}
+
 type GenerateResponse struct {
+	Flow             *FlowDiagram   `json:"flow,omitempty"`
 	Edits            []LabelEdit    `json:"edits,omitempty"`
 	MetadataOnly     bool           `json:"-"`
 	RequestID        string         `json:"requestId"`

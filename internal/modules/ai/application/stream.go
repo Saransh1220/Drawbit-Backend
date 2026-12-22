@@ -14,14 +14,15 @@ type streamingGenerator interface {
 }
 
 type StreamUpdate struct {
+	Flow    *domain.FlowDiagram   `json:"flow,omitempty"`
 	Edit    *domain.LabelEdit     `json:"edit,omitempty"`
 	Text    string                `json:"text,omitempty"`
 	Element *domain.SketchElement `json:"element,omitempty"`
 }
 
 func (s *Service) Stream(ctx context.Context, userID string, req domain.GenerateRequest, emit func(StreamUpdate) error) (GenerateOutcome, error) {
-	if req.Mode != domain.ModeSketch && req.Mode != domain.ModeNodeDocs {
-		return GenerateOutcome{}, domain.ErrInvalidRequest("Choose a sketch or selection explanation.")
+	if req.Mode != domain.ModeDiagram && req.Mode != domain.ModeSketch && req.Mode != domain.ModeNodeDocs {
+		return GenerateOutcome{}, domain.ErrInvalidRequest("Choose a diagram, sketch, or selection explanation.")
 	}
 	return s.generate(ctx, userID, req, emit)
 }
@@ -73,6 +74,9 @@ func readSketchPreview(content string) []domain.SketchElement {
 }
 
 func streamProvider(ctx context.Context, generator streamingGenerator, req domain.ProviderRequest, input domain.GenerateRequest, emit func(StreamUpdate) error) (domain.ProviderResponse, error) {
+	if req.Mode == domain.ModeDiagram {
+		return streamFlow(ctx, generator, req, emit)
+	}
 	if input.SelectionEdit {
 		return streamLabelEdits(ctx, generator, req, input, emit)
 	}

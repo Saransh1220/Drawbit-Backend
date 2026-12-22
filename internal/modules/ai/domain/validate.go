@@ -115,7 +115,7 @@ func ValidateRequest(req GenerateRequest) (GenerateRequest, error) {
 		}
 	}
 
-	if req.Mode == ModeNodeDocs || (req.Mode == ModeSketch && len(req.SelectedNodeIDs) > 0) {
+	if req.Mode == ModeNodeDocs || ((req.Mode == ModeSketch || req.Mode == ModeDiagram) && len(req.SelectedNodeIDs) > 0) {
 		return validateNodeDocsRequest(req)
 	}
 	// Requests without selections omit graph context from their fingerprints.

@@ -173,7 +173,10 @@ func (s *Service) generate(ctx context.Context, userID string, rawReq domain.Gen
 	}
 
 	var validated domain.GenerateResponse
-	if req.SelectionEdit {
+	if emit != nil && req.Mode == domain.ModeDiagram {
+		validated.RequestID = req.RequestID
+		validated.Flow, err = completeFlow(providerResp.Content)
+	} else if req.SelectionEdit {
 		validated.RequestID = req.RequestID
 		validated.Edits, err = completeLabelEdits(req, providerResp.Content)
 	} else if emit != nil && req.Mode == domain.ModeNodeDocs {
