@@ -13,9 +13,10 @@ import (
 )
 
 type Module struct {
-	Handler *interfaces.Handler
-	Service *application.Service
-	Store   *infrastructure.PostgresStore
+	Handler           *interfaces.Handler
+	Service           *application.Service
+	TranscribeService *application.TranscribeService
+	Store             *infrastructure.PostgresStore
 }
 
 func NewModule(pool *pgxpool.Pool, redisClient *redis.Client, cfg *config.Config, keyring *crypto.Keyring, logger *slog.Logger) *Module {
@@ -33,9 +34,24 @@ func NewModule(pool *pgxpool.Pool, redisClient *redis.Client, cfg *config.Config
 		limiter,
 		application.WithLogger(logger),
 	)
+
+	var transcriber application.Transcriber
+	if cfg.STT.Enabled {
+		transcriber = infrastructure.NewGroqClient(cfg.STT)
+	}
+	sttLimiter := infrastructure.NewRedisSTTLimiter(redisClient, cfg.STT)
+	transcribeService := application.NewTranscribeService(
+		cfg.STT,
+		transcriber,
+		store,
+		sttLimiter,
+		application.WithTranscribeLogger(logger),
+	)
+
 	return &Module{
-		Handler: interfaces.NewHandler(service),
-		Service: service,
-		Store:   store,
+		Handler:           interfaces.NewHandler(service, interfaces.WithTranscribeService(transcribeService)),
+		Service:           service,
+		TranscribeService: transcribeService,
+		Store:             store,
 	}
 }

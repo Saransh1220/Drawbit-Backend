@@ -379,3 +379,21 @@ func (s *PostgresStore) PurgeExpired(ctx context.Context, now time.Time) error {
 	_, err := s.pool.Exec(ctx, `DELETE FROM ai_generation_requests WHERE expires_at <= $1`, now)
 	return err
 }
+
+// HasActivePlus performs a read-only entitlement check without locking the user
+// row or mutating AI credit rollover state (used by free-tier STT transcription).
+func (s *PostgresStore) HasActivePlus(ctx context.Context, userID string) (bool, error) {
+	var u lockedUser
+	err := s.pool.QueryRow(ctx, `
+		SELECT is_anonymous, subscription_tier, subscription_status
+		FROM users
+		WHERE id = $1
+	`, userID).Scan(&u.isAnonymous, &u.tier, &u.status)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, appErrors.NewUnauthorized("Account not found.")
+	}
+	if err != nil {
+		return false, err
+	}
+	return u.hasActivePlus(), nil
+}

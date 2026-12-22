@@ -66,12 +66,13 @@ func buildPrompts(req domain.GenerateRequest) (systemPrompt, userPrompt string) 
 		return nodeDocsSystemPrompt, "<user_input>\n" + string(input) + "\n</user_input>"
 	default:
 		input, _ := json.Marshal(struct {
-			Prompt  string                 `json:"prompt"`
-			Theme   domain.Theme           `json:"theme"`
-			Context *domain.ContextSummary `json:"context,omitempty"`
-			Nodes   []domain.NodeInput     `json:"selectedObjects,omitempty"`
-			Edges   []domain.EdgeInput     `json:"selectedConnections,omitempty"`
-		}{req.Prompt, req.Theme, req.Context, req.Nodes, req.Edges})
+			Prompt          string                 `json:"prompt"`
+			Theme           domain.Theme           `json:"theme"`
+			Context         *domain.ContextSummary `json:"context,omitempty"`
+			SelectedNodeIDs []string               `json:"selectedNodeIds,omitempty"`
+			Nodes           []domain.NodeInput     `json:"selectedObjects,omitempty"`
+			Edges           []domain.EdgeInput     `json:"selectedConnections,omitempty"`
+		}{req.Prompt, req.Theme, req.Context, req.SelectedNodeIDs, req.Nodes, req.Edges})
 		return diagramSystemPrompt, "<user_input>\n" + string(input) + "\n</user_input>"
 	}
 }

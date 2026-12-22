@@ -2,6 +2,7 @@ package application
 
 import (
 	"context"
+	"strings"
 	"testing"
 
 	"github.com/drawbit/backend/internal/modules/ai/domain"
@@ -47,7 +48,22 @@ func TestDiagramStreamUsesConfiguredOutputBudget(t *testing.T) {
 		}
 		return domain.ProviderResponse{}, nil
 	})
-	if _, err := streamFlow(t.Context(), provider, domain.ProviderRequest{MaxTokens: budget}, func(StreamUpdate) error { return nil }); err != nil {
+	if _, err := streamFlow(t.Context(), provider, domain.ProviderRequest{MaxTokens: budget}, domain.GenerateRequest{}, func(StreamUpdate) error { return nil }); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestDiagramStreamUsesExpansionPromptWhenNodesSelected(t *testing.T) {
+	var seenPrompt string
+	provider := flowStreamFunc(func(_ context.Context, req domain.ProviderRequest, _ func(string) error) (domain.ProviderResponse, error) {
+		seenPrompt = req.SystemPrompt
+		return domain.ProviderResponse{}, nil
+	})
+	input := domain.GenerateRequest{Mode: domain.ModeDiagram, SelectedNodeIDs: []string{"object-1", "object-2"}}
+	if _, err := streamFlow(t.Context(), provider, domain.ProviderRequest{MaxTokens: 1024}, input, func(StreamUpdate) error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(seenPrompt, "Do NOT redraw or repeat the whole diagram") {
+		t.Fatalf("expected expansion prompt, got: %s", seenPrompt)
 	}
 }

@@ -23,6 +23,7 @@ type Config struct {
 	Crypto   CryptoConfig
 	Billing  BillingConfig
 	AI       AIConfig
+	STT      STTConfig
 	CORS     CORSConfig
 }
 
@@ -184,6 +185,51 @@ func (c AIConfig) validate() error {
 	return nil
 }
 
+const (
+	DefaultGroqSTTEndpoint = "https://api.groq.com/openai/v1/audio/transcriptions"
+	DefaultGroqSTTModel    = "whisper-large-v3-turbo"
+	MaxSTTAudioBytesLimit  = 25 << 20 // 25 MiB Groq free-tier cap
+)
+
+// STTConfig holds settings for server-side Groq Whisper speech-to-text transcription.
+type STTConfig struct {
+	Enabled             bool
+	GroqAPIKey          string
+	Model               string
+	Endpoint            string
+	PerAccountPerMinute int
+	PerAccountPerDay    int
+	GlobalPerMinute     int
+	GlobalPerDay        int
+	GlobalConcurrency   int
+	RequestDeadline     time.Duration
+	ProviderTimeout     time.Duration
+	MaxAudioBytes       int
+}
+
+func (c STTConfig) validate() error {
+	if !c.Enabled {
+		return nil
+	}
+	if strings.TrimSpace(c.GroqAPIKey) == "" {
+		return fmt.Errorf("GROQ_API_KEY is required when DRAWBIT_STT_ENABLED is true")
+	}
+	if strings.TrimSpace(c.Model) == "" {
+		return fmt.Errorf("GROQ_STT_MODEL is required when DRAWBIT_STT_ENABLED is true")
+	}
+	if c.PerAccountPerMinute <= 0 || c.PerAccountPerDay <= 0 ||
+		c.GlobalPerMinute <= 0 || c.GlobalPerDay <= 0 || c.GlobalConcurrency <= 0 {
+		return fmt.Errorf("STT rate and concurrency limits must be positive integers")
+	}
+	if c.MaxAudioBytes <= 0 || c.MaxAudioBytes > MaxSTTAudioBytesLimit {
+		return fmt.Errorf("STT_MAX_AUDIO_BYTES must be between 1 and %d", MaxSTTAudioBytesLimit)
+	}
+	if c.RequestDeadline <= 0 || c.ProviderTimeout <= 0 || c.ProviderTimeout >= c.RequestDeadline {
+		return fmt.Errorf("STT_PROVIDER_TIMEOUT must be positive and shorter than STT_REQUEST_DEADLINE")
+	}
+	return nil
+}
+
 type CORSConfig struct {
 	AllowedOrigins []string
 }
@@ -216,6 +262,10 @@ func Load() (*Config, error) {
 	aiReasoningEnabled, err := strconv.ParseBool(getEnv("OPENROUTER_REASONING_ENABLED", "false"))
 	if err != nil {
 		return nil, fmt.Errorf("OPENROUTER_REASONING_ENABLED must be a boolean")
+	}
+	sttEnabled, err := strconv.ParseBool(getEnv("DRAWBIT_STT_ENABLED", "false"))
+	if err != nil {
+		return nil, fmt.Errorf("DRAWBIT_STT_ENABLED must be a boolean")
 	}
 
 	cfg := &Config{
@@ -280,6 +330,20 @@ func Load() (*Config, error) {
 			RequestDeadline:         getEnvAsDuration("AI_REQUEST_DEADLINE", 24*time.Second),
 			ProviderTimeout:         getEnvAsDuration("AI_PROVIDER_TIMEOUT", 19*time.Second),
 		},
+		STT: STTConfig{
+			Enabled:             sttEnabled,
+			GroqAPIKey:          strings.TrimSpace(getEnv("GROQ_API_KEY", "")),
+			Model:               strings.TrimSpace(getEnv("GROQ_STT_MODEL", DefaultGroqSTTModel)),
+			Endpoint:            DefaultGroqSTTEndpoint,
+			PerAccountPerMinute: getEnvAsInt("STT_RATE_LIMIT_PER_MINUTE", 10),
+			PerAccountPerDay:    getEnvAsInt("STT_RATE_LIMIT_PER_DAY", 100),
+			GlobalPerMinute:     getEnvAsInt("STT_GLOBAL_RATE_LIMIT_PER_MINUTE", 18),
+			GlobalPerDay:        getEnvAsInt("STT_GLOBAL_RATE_LIMIT_PER_DAY", 1800),
+			GlobalConcurrency:   getEnvAsInt("STT_GLOBAL_CONCURRENCY", 4),
+			RequestDeadline:     getEnvAsDuration("STT_REQUEST_DEADLINE", 15*time.Second),
+			ProviderTimeout:     getEnvAsDuration("STT_PROVIDER_TIMEOUT", 12*time.Second),
+			MaxAudioBytes:       getEnvAsInt("STT_MAX_AUDIO_BYTES", 5<<20),
+		},
 		CORS: CORSConfig{
 			AllowedOrigins: getEnvAsSlice("CORS_ALLOWED_ORIGINS", []string{"http://localhost:3000", "http://localhost:3001"}, ","),
 		},
@@ -293,6 +357,9 @@ func Load() (*Config, error) {
 		return nil, err
 	}
 	if err := cfg.AI.validate(); err != nil {
+		return nil, err
+	}
+	if err := cfg.STT.validate(); err != nil {
 		return nil, err
 	}
 	if _, err := cfg.Crypto.CanvasKeyring(); err != nil {

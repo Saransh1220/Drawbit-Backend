@@ -3,6 +3,7 @@ package interfaces
 import (
 	"bytes"
 	"context"
+	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -120,5 +121,143 @@ func TestHandlerValidationHeadersAndRetryAfter(t *testing.T) {
 	limitedRouter.ServeHTTP(rec, req)
 	if rec.Code != http.StatusTooManyRequests || rec.Header().Get("Retry-After") != "3600" {
 		t.Fatalf("expected 429 with bounded Retry-After=3600, got %d %q", rec.Code, rec.Header().Get("Retry-After"))
+	}
+}
+
+type stubTranscriber struct{}
+
+func (stubTranscriber) Transcribe(context.Context, domain.TranscribeRequest) (domain.TranscribeResponse, error) {
+	return domain.TranscribeResponse{Text: "Draw a webhook flow", Language: "en"}, nil
+}
+
+type stubEntitlement struct{ plus bool }
+
+func (e stubEntitlement) HasActivePlus(context.Context, string) (bool, error) { return e.plus, nil }
+
+func makeSTTRouter(sttEnabled bool) http.Handler {
+	aiCfg := config.AIConfig{
+		Enabled:                 true,
+		OpenRouterAPIKey:        "k",
+		OpenRouterModel:         "openrouter/free",
+		MaxOutputTokensDiagram:  1000,
+		MaxOutputTokensSketch:   1000,
+		MaxOutputTokensNodeDocs: 1000,
+		RequestDeadline:         5 * time.Second,
+		ProviderTimeout:         3 * time.Second,
+	}
+	sttCfg := config.STTConfig{
+		Enabled:             sttEnabled,
+		GroqAPIKey:          "gsk_test",
+		Model:               "whisper-large-v3-turbo",
+		PerAccountPerMinute: 10,
+		PerAccountPerDay:    100,
+		GlobalPerMinute:     18,
+		GlobalPerDay:        1800,
+		GlobalConcurrency:   4,
+		RequestDeadline:     5 * time.Second,
+		ProviderTimeout:     3 * time.Second,
+		MaxAudioBytes:       4096,
+	}
+	aiSvc := application.NewService(aiCfg, 10, stubGen{}, stubStore{}, stubLimiter{})
+	sttSvc := application.NewTranscribeService(sttCfg, stubTranscriber{}, stubEntitlement{plus: true}, stubLimiter{})
+	h := NewHandler(aiSvc, WithTranscribeService(sttSvc))
+	r := chi.NewRouter()
+	h.RegisterRoutes(r, func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), auth.ContextKeyUserID, "user-1")))
+		})
+	})
+	return r
+}
+
+func multipartUpload(t *testing.T, fields map[string]string, audio []byte) (*bytes.Buffer, string) {
+	t.Helper()
+	var buf bytes.Buffer
+	mw := multipart.NewWriter(&buf)
+	if audio != nil {
+		part, err := mw.CreateFormFile("audio", "clip.webm")
+		if err != nil {
+			t.Fatalf("CreateFormFile: %v", err)
+		}
+		_, _ = part.Write(audio)
+	}
+	for k, v := range fields {
+		_ = mw.WriteField(k, v)
+	}
+	_ = mw.Close()
+	return &buf, mw.FormDataContentType()
+}
+
+func TestCapabilitiesAndTranscribeHandler(t *testing.T) {
+	// Capabilities reflects server flags
+	disabledRouter := makeSTTRouter(false)
+	req := httptest.NewRequest(http.MethodGet, "/ai/capabilities", nil)
+	rec := httptest.NewRecorder()
+	disabledRouter.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"sttEnabled":false`) || rec.Header().Get("Cache-Control") != "no-store" {
+		t.Fatalf("unexpected disabled capabilities: %d %s", rec.Code, rec.Body.String())
+	}
+
+	router := makeSTTRouter(true)
+	req = httptest.NewRequest(http.MethodGet, "/ai/capabilities", nil)
+	rec = httptest.NewRecorder()
+	router.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"sttEnabled":true`) {
+		t.Fatalf("unexpected enabled capabilities: %d %s", rec.Code, rec.Body.String())
+	}
+
+	// Rejects non-multipart requests
+	req = httptest.NewRequest(http.MethodPost, "/ai/transcribe", strings.NewReader(`{}`))
+	req.Header.Set("Content-Type", "application/json")
+	rec = httptest.NewRecorder()
+	router.ServeHTTP(rec, req)
+	if rec.Code != http.StatusUnsupportedMediaType {
+		t.Fatalf("expected 415, got %d", rec.Code)
+	}
+
+	validWebM := make([]byte, domain.MinAudioBytes+64)
+	copy(validWebM, []byte{0x1A, 0x45, 0xDF, 0xA3})
+
+	// Rejects unknown extra fields
+	body, ct := multipartUpload(t, map[string]string{"model": "override"}, validWebM)
+	req = httptest.NewRequest(http.MethodPost, "/ai/transcribe", body)
+	req.Header.Set("Content-Type", ct)
+	rec = httptest.NewRecorder()
+	router.ServeHTTP(rec, req)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 for extra field, got %d", rec.Code)
+	}
+
+	// Rejects spoofed non-audio payload
+	spoof := bytes.Repeat([]byte("A"), domain.MinAudioBytes+32)
+	body, ct = multipartUpload(t, nil, spoof)
+	req = httptest.NewRequest(http.MethodPost, "/ai/transcribe", body)
+	req.Header.Set("Content-Type", ct)
+	rec = httptest.NewRecorder()
+	router.ServeHTTP(rec, req)
+	if rec.Code != http.StatusUnsupportedMediaType {
+		t.Fatalf("expected 415 for spoofed audio, got %d", rec.Code)
+	}
+
+	// Rejects oversized audio (> 4096 bytes in test config)
+	huge := make([]byte, 5000)
+	copy(huge, []byte{0x1A, 0x45, 0xDF, 0xA3})
+	body, ct = multipartUpload(t, nil, huge)
+	req = httptest.NewRequest(http.MethodPost, "/ai/transcribe", body)
+	req.Header.Set("Content-Type", ct)
+	rec = httptest.NewRecorder()
+	router.ServeHTTP(rec, req)
+	if rec.Code != http.StatusRequestEntityTooLarge {
+		t.Fatalf("expected 413 for oversized audio, got %d", rec.Code)
+	}
+
+	// Valid upload succeeds with no-store
+	body, ct = multipartUpload(t, map[string]string{"language": "en-US"}, validWebM)
+	req = httptest.NewRequest(http.MethodPost, "/ai/transcribe", body)
+	req.Header.Set("Content-Type", ct)
+	rec = httptest.NewRecorder()
+	router.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK || rec.Header().Get("Cache-Control") != "no-store" || !strings.Contains(rec.Body.String(), `"Draw a webhook flow"`) {
+		t.Fatalf("unexpected 200 transcribe response: %d %s", rec.Code, rec.Body.String())
 	}
 }

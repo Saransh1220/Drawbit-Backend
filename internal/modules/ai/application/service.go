@@ -82,6 +82,10 @@ func NewService(cfg config.AIConfig, monthlyCredits int, generator Generator, st
 	return s
 }
 
+func (s *Service) Enabled() bool {
+	return s != nil && s.cfg.Enabled && s.generator != nil && s.store != nil && s.limiter != nil
+}
+
 func (s *Service) Generate(ctx context.Context, userID string, rawReq domain.GenerateRequest) (GenerateOutcome, error) {
 	return s.generate(ctx, userID, rawReq, nil)
 }

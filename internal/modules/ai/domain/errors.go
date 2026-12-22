@@ -24,6 +24,7 @@ const (
 	CodeProviderInvalid      = "AI_PROVIDER_INVALID_OUTPUT"
 	CodeProviderQuota        = "AI_PROVIDER_QUOTA"
 	CodeTimeout              = "AI_TIMEOUT"
+	CodeSTTDisabled          = "STT_DISABLED"
 )
 
 func NewError(status int, code, message string) *appErrors.AppError {
@@ -96,6 +97,18 @@ func ErrProviderInvalidOutput(message string) *appErrors.AppError {
 
 func ErrTimeout() *appErrors.AppError {
 	return NewError(http.StatusGatewayTimeout, CodeTimeout, "The AI request timed out before finishing.")
+}
+
+func ErrSTTDisabled() *appErrors.AppError {
+	return NewError(http.StatusServiceUnavailable, CodeSTTDisabled, "Voice input is currently disabled.")
+}
+
+func ErrAudioTooLarge() *appErrors.AppError {
+	return NewError(http.StatusRequestEntityTooLarge, CodePayloadTooLarge, "Audio recording exceeds the maximum allowed size.")
+}
+
+func ErrSTTMediaType() *appErrors.AppError {
+	return NewError(http.StatusUnsupportedMediaType, CodeUnsupportedMediaType, "Unsupported audio format.")
 }
 
 // ProviderError carries a safe Drawbit status/code plus optional bounded retry hint.
