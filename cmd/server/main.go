@@ -6,6 +6,7 @@ import (
 	"os"
 
 	"github.com/drawbit/backend/internal/gateway"
+	"github.com/drawbit/backend/internal/modules/ai"
 	"github.com/drawbit/backend/internal/modules/auth"
 	"github.com/drawbit/backend/internal/modules/billing"
 	"github.com/drawbit/backend/internal/modules/canvas"
@@ -72,6 +73,13 @@ func main() {
 		logger.Info("Cloudflare R2 object storage enabled", "bucket", cfg.Storage.Bucket)
 	}
 
+	aiKeyring, err := cfg.Crypto.OptionalKeyring()
+	if err != nil {
+		logger.Error("Failed to configure AI replay encryption keyring", "error", err)
+		os.Exit(1)
+	}
+	aiModule := ai.NewModule(dbPool, redisClient, cfg, aiKeyring, logger)
+
 	// 6. Build HTTP Router
 	checkpointContext, stopCheckpoints := context.WithCancel(ctx)
 	defer stopCheckpoints()
@@ -88,6 +96,7 @@ func main() {
 		BillingHandler:  billing.NewModule(dbPool, cfg),
 		CanvasModule:    canvasModule,
 		WorkspaceModule: workspace.NewModule(dbPool),
+		AIModule:        aiModule,
 	})
 
 	// 7. Start HTTP Server

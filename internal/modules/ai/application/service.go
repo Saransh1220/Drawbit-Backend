@@ -1,1 +1,284 @@
 package application
+
+import (
+	"context"
+	"crypto/sha256"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"time"
+
+	"github.com/drawbit/backend/internal/modules/ai/domain"
+	"github.com/drawbit/backend/internal/shared/config"
+	appErrors "github.com/drawbit/backend/pkg/errors"
+)
+
+// Generator abstracts the outbound AI provider call (OpenRouter in production, fake in tests).
+type Generator interface {
+	Generate(ctx context.Context, req domain.ProviderRequest) (domain.ProviderResponse, error)
+}
+
+// Store owns PostgreSQL entitlement, lazy UTC month rollover, credit reservation/debit,
+// idempotent request records, and encrypted replay payloads.
+type Store interface {
+	Admit(ctx context.Context, userID string, req domain.GenerateRequest, fingerprint [32]byte, monthlyCredits int, now time.Time) (domain.AdmissionResult, error)
+	Complete(ctx context.Context, userID, requestID, admissionMonth string, monthlyCredits int, response domain.GenerateResponse, now time.Time) (domain.CreditState, error)
+	Fail(ctx context.Context, userID, requestID, errorCode string, now time.Time) error
+}
+
+// Limiter owns distributed rate limiting and concurrency admission via Redis.
+type Limiter interface {
+	Acquire(ctx context.Context, userID string) (release func(), retryAfter time.Duration, err error)
+}
+
+type GenerateOutcome struct {
+	Response   domain.GenerateResponse
+	RetryAfter time.Duration
+	Replay     bool
+}
+
+type Service struct {
+	cfg       config.AIConfig
+	monthly   int
+	generator Generator
+	store     Store
+	limiter   Limiter
+	logger    *slog.Logger
+	now       func() time.Time
+}
+
+type Option func(*Service)
+
+func WithClock(clock func() time.Time) Option {
+	return func(s *Service) {
+		if clock != nil {
+			s.now = clock
+		}
+	}
+}
+
+func WithLogger(logger *slog.Logger) Option {
+	return func(s *Service) {
+		if logger != nil {
+			s.logger = logger
+		}
+	}
+}
+
+func NewService(cfg config.AIConfig, monthlyCredits int, generator Generator, store Store, limiter Limiter, opts ...Option) *Service {
+	s := &Service{
+		cfg:       cfg,
+		monthly:   monthlyCredits,
+		generator: generator,
+		store:     store,
+		limiter:   limiter,
+		logger:    slog.Default(),
+		now:       func() time.Time { return time.Now().UTC() },
+	}
+	for _, opt := range opts {
+		opt(s)
+	}
+	return s
+}
+
+func (s *Service) Generate(ctx context.Context, userID string, rawReq domain.GenerateRequest) (GenerateOutcome, error) {
+	return s.generate(ctx, userID, rawReq, nil)
+}
+
+func (s *Service) generate(ctx context.Context, userID string, rawReq domain.GenerateRequest, emit func(StreamUpdate) error) (GenerateOutcome, error) {
+	started := s.now()
+	if !s.cfg.Enabled || s.generator == nil || s.store == nil || s.limiter == nil {
+		return GenerateOutcome{}, domain.ErrDisabled()
+	}
+	if userID == "" {
+		return GenerateOutcome{}, appErrors.NewUnauthorized("Authentication is required.")
+	}
+
+	if rawReq.SelectionEdit && (emit == nil || rawReq.Mode != domain.ModeNodeDocs) {
+		return GenerateOutcome{}, domain.ErrInvalidRequest("Selection edits require a canvas stream.")
+	}
+	req, err := domain.ValidateRequest(rawReq)
+	if err != nil {
+		s.logOutcome(rawReq.RequestID, rawReq.Mode, started, "invalid_request", 400, false, false)
+		return GenerateOutcome{}, err
+	}
+
+	deadlineCtx, cancelDeadline := context.WithTimeout(ctx, s.cfg.RequestDeadline)
+	defer cancelDeadline()
+
+	streamer, streamSupported := s.generator.(streamingGenerator)
+	if emit != nil && !streamSupported {
+		return GenerateOutcome{}, domain.ErrDisabled()
+	}
+	fp := req.Fingerprint()
+	if req.SelectionEdit {
+		fp = sha256.Sum256(append([]byte("label-edit:"), fp[:]...))
+	}
+	if emit != nil {
+		fp = sha256.Sum256(append([]byte("canvas-stream:v1:"), fp[:]...))
+	}
+	admission, err := s.store.Admit(deadlineCtx, userID, req, fp, s.monthly, s.now())
+	if err != nil {
+		s.logOutcome(req.RequestID, req.Mode, started, errorCode(err), errorStatus(err), false, false)
+		return GenerateOutcome{}, err
+	}
+
+	if admission.Outcome == domain.AdmissionReplay && admission.ReplayResponse != nil {
+		resp := *admission.ReplayResponse
+		resp.CreditsRemaining = admission.Credits.Remaining
+		resp.CreditsLimit = admission.Credits.Limit
+		s.logOutcome(req.RequestID, req.Mode, started, "replay", http.StatusOK, false, true)
+		return GenerateOutcome{Response: resp, Replay: true}, nil
+	}
+
+	release, retryAfter, err := s.limiter.Acquire(deadlineCtx, userID)
+	if err != nil {
+		s.failBestEffort(userID, req.RequestID, errorCode(err))
+		rateLimited := errorStatus(err) == http.StatusTooManyRequests
+		s.logOutcome(req.RequestID, req.Mode, started, errorCode(err), errorStatus(err), rateLimited, false)
+		return GenerateOutcome{RetryAfter: retryAfter}, err
+	}
+	defer release()
+
+	systemPrompt, userPrompt := buildPrompts(req)
+	schemaName, jsonSchema := schemaForMode(req.Mode)
+
+	providerTimeout := s.cfg.ProviderTimeout
+	if providerTimeout <= 0 {
+		providerTimeout = 19 * time.Second
+	}
+	providerCtx, cancelProvider := context.WithTimeout(deadlineCtx, providerTimeout)
+	defer cancelProvider()
+
+	providerRequest := domain.ProviderRequest{
+		Mode:         req.Mode,
+		SystemPrompt: systemPrompt,
+		UserPrompt:   userPrompt,
+		MaxTokens:    s.maxTokensForMode(req.Mode),
+		SchemaName:   schemaName,
+		JSONSchema:   jsonSchema,
+	}
+	var providerResp domain.ProviderResponse
+	if emit == nil {
+		providerResp, err = s.generator.Generate(providerCtx, providerRequest)
+	} else {
+		providerResp, err = streamProvider(providerCtx, streamer, providerRequest, req, emit)
+	}
+	if err != nil {
+		mappedErr, retry := mapProviderError(err, deadlineCtx.Err())
+		s.failBestEffort(userID, req.RequestID, errorCode(mappedErr))
+		s.logOutcome(req.RequestID, req.Mode, started, errorCode(mappedErr), errorStatus(mappedErr), errorStatus(mappedErr) == http.StatusTooManyRequests, false)
+		return GenerateOutcome{RetryAfter: retry}, mappedErr
+	}
+
+	var validated domain.GenerateResponse
+	if req.SelectionEdit {
+		validated.RequestID = req.RequestID
+		validated.Edits, err = completeLabelEdits(req, providerResp.Content)
+	} else if emit != nil && req.Mode == domain.ModeNodeDocs {
+		validated.RequestID = req.RequestID
+		validated.Answer, err = domain.ValidateAnswer(providerResp.Content)
+	} else {
+		validated, err = domain.ValidateAndBuildResponse(req, providerResp.Content)
+	}
+	validated.MetadataOnly = emit != nil
+	if err != nil {
+		s.failBestEffort(userID, req.RequestID, errorCode(err))
+		s.logOutcome(req.RequestID, req.Mode, started, errorCode(err), errorStatus(err), false, false)
+		return GenerateOutcome{}, err
+	}
+
+	// Never debit credits if the request was canceled or exceeded its deadline before commit.
+	if err := deadlineCtx.Err(); err != nil {
+		finalErr := domain.ErrTimeout()
+		if errors.Is(err, context.Canceled) {
+			finalErr = domain.NewError(http.StatusRequestTimeout, "AI_CANCELED", "The AI request was canceled.")
+		}
+		s.failBestEffort(userID, req.RequestID, errorCode(finalErr))
+		s.logOutcome(req.RequestID, req.Mode, started, errorCode(finalErr), errorStatus(finalErr), false, false)
+		return GenerateOutcome{}, finalErr
+	}
+
+	// Reserve a short bounded window to finalize the debit cleanly inside the server deadline.
+	finalizeCtx, cancelFinalize := context.WithTimeout(deadlineCtx, 4*time.Second)
+	defer cancelFinalize()
+
+	credits, err := s.store.Complete(finalizeCtx, userID, req.RequestID, admission.AdmissionMonth, s.monthly, validated, s.now())
+	if err != nil {
+		s.failBestEffort(userID, req.RequestID, errorCode(err))
+		s.logOutcome(req.RequestID, req.Mode, started, errorCode(err), errorStatus(err), false, false)
+		return GenerateOutcome{}, err
+	}
+
+	validated.CreditsRemaining = credits.Remaining
+	validated.CreditsLimit = credits.Limit
+	s.logOutcome(req.RequestID, req.Mode, started, "completed", http.StatusOK, false, false)
+	return GenerateOutcome{Response: validated}, nil
+}
+
+func (s *Service) failBestEffort(userID, requestID, code string) {
+	cleanupCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	if err := s.store.Fail(cleanupCtx, userID, requestID, code, s.now()); err != nil {
+		s.logger.Warn("ai_request_cleanup_failed", "request_id", requestID, "error_code", code)
+	}
+}
+
+func (s *Service) maxTokensForMode(mode domain.Mode) int {
+	switch mode {
+	case domain.ModeSketch:
+		return s.cfg.MaxOutputTokensSketch
+	case domain.ModeNodeDocs:
+		return s.cfg.MaxOutputTokensNodeDocs
+	default:
+		return s.cfg.MaxOutputTokensDiagram
+	}
+}
+
+func mapProviderError(err error, parentErr error) (error, time.Duration) {
+	if errors.Is(parentErr, context.Canceled) || errors.Is(err, context.Canceled) {
+		return domain.NewError(http.StatusRequestTimeout, "AI_CANCELED", "The AI request was canceled."), 0
+	}
+	if errors.Is(parentErr, context.DeadlineExceeded) || errors.Is(err, context.DeadlineExceeded) {
+		return domain.ErrTimeout(), 0
+	}
+	var providerErr *domain.ProviderError
+	if errors.As(err, &providerErr) {
+		return providerErr.AppErr, providerErr.RetryAfter
+	}
+	var appErr *appErrors.AppError
+	if errors.As(err, &appErr) {
+		return appErr, 0
+	}
+	return domain.ErrProviderError(), 0
+}
+
+func errorCode(err error) string {
+	var appErr *appErrors.AppError
+	if errors.As(err, &appErr) {
+		return appErr.Code
+	}
+	return "INTERNAL_ERROR"
+}
+
+func errorStatus(err error) int {
+	var appErr *appErrors.AppError
+	if errors.As(err, &appErr) {
+		return appErr.HTTPStatus
+	}
+	return http.StatusInternalServerError
+}
+
+func (s *Service) logOutcome(requestID string, mode domain.Mode, started time.Time, outcome string, status int, rateLimited, replay bool) {
+	statusClass := fmt.Sprintf("%dxx", status/100)
+	s.logger.Info("ai_generate",
+		"request_id", requestID,
+		"mode", string(mode),
+		"elapsed_ms", time.Since(started).Milliseconds(),
+		"outcome", outcome,
+		"status_class", statusClass,
+		"rate_limited", rateLimited,
+		"replay", replay,
+	)
+}

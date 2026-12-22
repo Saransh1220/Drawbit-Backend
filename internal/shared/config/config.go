@@ -71,6 +71,13 @@ type CryptoConfig struct {
 	AtRestDecryptKeys    string
 }
 
+func (c CryptoConfig) OptionalKeyring() (*crypto.Keyring, error) {
+	if strings.TrimSpace(c.AtRestKeyID) == "" && strings.TrimSpace(c.AtRestKeyBase64) == "" {
+		return nil, nil
+	}
+	return crypto.NewKeyring(c.AtRestKeyID, c.AtRestKeyBase64, c.AtRestDecryptKeys)
+}
+
 func (c CryptoConfig) CanvasKeyring() (*crypto.Keyring, error) {
 	if !c.CanvasEnabled {
 		return nil, nil
@@ -127,10 +134,54 @@ func (c BillingConfig) validate(appURL string) error {
 	return nil
 }
 
-// AIConfig holds settings for Google Gemini.
+const (
+	DefaultOpenRouterEndpoint = "https://openrouter.ai/api/v1/chat/completions"
+	AIJSONModeSchema          = "json_schema"
+	AIJSONModeObject          = "json_object"
+)
+
+// AIConfig holds settings for server-side OpenRouter AI generation.
 type AIConfig struct {
-	APIKey string
-	Model  string
+	Enabled                 bool
+	OpenRouterAPIKey        string
+	OpenRouterModel         string
+	OpenRouterJSONMode      string
+	OpenRouterBaseURL       string
+	ReasoningEnabled        bool
+	PerAccountPerMinute     int
+	PerAccountPerHour       int
+	GlobalPerMinute         int
+	GlobalConcurrency       int
+	MaxOutputTokensDiagram  int
+	MaxOutputTokensSketch   int
+	MaxOutputTokensNodeDocs int
+	RequestDeadline         time.Duration
+	ProviderTimeout         time.Duration
+}
+
+func (c AIConfig) validate() error {
+	if !c.Enabled {
+		return nil
+	}
+	if strings.TrimSpace(c.OpenRouterAPIKey) == "" {
+		return fmt.Errorf("OPENROUTER_API_KEY is required when DRAWBIT_AI_ENABLED is true")
+	}
+	if strings.TrimSpace(c.OpenRouterModel) == "" {
+		return fmt.Errorf("OPENROUTER_MODEL is required when DRAWBIT_AI_ENABLED is true")
+	}
+	if c.OpenRouterJSONMode != AIJSONModeSchema && c.OpenRouterJSONMode != AIJSONModeObject {
+		return fmt.Errorf("OPENROUTER_JSON_MODE must be json_schema or json_object")
+	}
+	if c.PerAccountPerMinute <= 0 || c.PerAccountPerHour <= 0 || c.GlobalPerMinute <= 0 || c.GlobalConcurrency <= 0 {
+		return fmt.Errorf("AI rate and concurrency limits must be positive integers")
+	}
+	if c.MaxOutputTokensDiagram <= 0 || c.MaxOutputTokensSketch <= 0 || c.MaxOutputTokensNodeDocs <= 0 {
+		return fmt.Errorf("AI output token limits must be positive integers")
+	}
+	if c.RequestDeadline <= 0 || c.ProviderTimeout <= 0 || c.ProviderTimeout >= c.RequestDeadline {
+		return fmt.Errorf("AI provider timeout must be positive and shorter than the request deadline")
+	}
+	return nil
 }
 
 type CORSConfig struct {
@@ -157,6 +208,14 @@ func Load() (*Config, error) {
 	studioPruning, err := strconv.ParseBool(getEnv("DRAWBIT_STUDIO_PRUNING_ENABLED", "false"))
 	if err != nil {
 		return nil, fmt.Errorf("DRAWBIT_STUDIO_PRUNING_ENABLED must be a boolean")
+	}
+	aiEnabled, err := strconv.ParseBool(getEnv("DRAWBIT_AI_ENABLED", "false"))
+	if err != nil {
+		return nil, fmt.Errorf("DRAWBIT_AI_ENABLED must be a boolean")
+	}
+	aiReasoningEnabled, err := strconv.ParseBool(getEnv("OPENROUTER_REASONING_ENABLED", "false"))
+	if err != nil {
+		return nil, fmt.Errorf("OPENROUTER_REASONING_ENABLED must be a boolean")
 	}
 
 	cfg := &Config{
@@ -205,8 +264,21 @@ func Load() (*Config, error) {
 			Environment:    strings.TrimSpace(getEnv("DODO_PAYMENTS_ENVIRONMENT", BillingTestMode)),
 		},
 		AI: AIConfig{
-			APIKey: getEnv("GEMINI_API_KEY", ""),
-			Model:  getEnv("GEMINI_MODEL", "gemini-2.5-flash"),
+			Enabled:                 aiEnabled,
+			OpenRouterAPIKey:        strings.TrimSpace(getEnv("OPENROUTER_API_KEY", "")),
+			OpenRouterModel:         strings.TrimSpace(getEnv("OPENROUTER_MODEL", "")),
+			OpenRouterJSONMode:      strings.TrimSpace(getEnv("OPENROUTER_JSON_MODE", AIJSONModeSchema)),
+			OpenRouterBaseURL:       DefaultOpenRouterEndpoint,
+			ReasoningEnabled:        aiReasoningEnabled,
+			PerAccountPerMinute:     getEnvAsInt("AI_RATE_LIMIT_PER_MINUTE", 6),
+			PerAccountPerHour:       getEnvAsInt("AI_RATE_LIMIT_PER_HOUR", 60),
+			GlobalPerMinute:         getEnvAsInt("AI_GLOBAL_RATE_LIMIT_PER_MINUTE", 30),
+			GlobalConcurrency:       getEnvAsInt("AI_GLOBAL_CONCURRENCY", 4),
+			MaxOutputTokensDiagram:  getEnvAsInt("AI_MAX_TOKENS_DIAGRAM", 2048),
+			MaxOutputTokensSketch:   getEnvAsInt("AI_MAX_TOKENS_SKETCH", 2048),
+			MaxOutputTokensNodeDocs: getEnvAsInt("AI_MAX_TOKENS_NODE_DOCS", 2048),
+			RequestDeadline:         getEnvAsDuration("AI_REQUEST_DEADLINE", 24*time.Second),
+			ProviderTimeout:         getEnvAsDuration("AI_PROVIDER_TIMEOUT", 19*time.Second),
 		},
 		CORS: CORSConfig{
 			AllowedOrigins: getEnvAsSlice("CORS_ALLOWED_ORIGINS", []string{"http://localhost:3000", "http://localhost:3001"}, ","),
@@ -218,6 +290,9 @@ func Load() (*Config, error) {
 	}
 
 	if err := cfg.Billing.validate(cfg.Server.AppURL); err != nil {
+		return nil, err
+	}
+	if err := cfg.AI.validate(); err != nil {
 		return nil, err
 	}
 	if _, err := cfg.Crypto.CanvasKeyring(); err != nil {

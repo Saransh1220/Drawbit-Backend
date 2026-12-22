@@ -54,3 +54,47 @@ func TestDodoWebhookSecretValidation(t *testing.T) {
 		t.Fatal("a valid webhook key should decode")
 	}
 }
+
+func TestAIConfigValidation(t *testing.T) {
+	baseValid := AIConfig{
+		Enabled:                 true,
+		OpenRouterAPIKey:        "sk-or-test-key",
+		OpenRouterModel:         "openrouter/free",
+		OpenRouterJSONMode:      AIJSONModeSchema,
+		PerAccountPerMinute:     6,
+		PerAccountPerHour:       60,
+		GlobalPerMinute:         30,
+		GlobalConcurrency:       4,
+		MaxOutputTokensDiagram:  1600,
+		MaxOutputTokensSketch:   2048,
+		MaxOutputTokensNodeDocs: 2048,
+		RequestDeadline:         24_000_000_000,
+		ProviderTimeout:         19_000_000_000,
+	}
+	if err := (AIConfig{Enabled: false}).validate(); err != nil {
+		t.Fatalf("disabled AI config must validate: %v", err)
+	}
+	if err := baseValid.validate(); err != nil {
+		t.Fatalf("valid AI config failed: %v", err)
+	}
+	missingKey := baseValid
+	missingKey.OpenRouterAPIKey = ""
+	if err := missingKey.validate(); err == nil || err.Error() != "OPENROUTER_API_KEY is required when DRAWBIT_AI_ENABLED is true" {
+		t.Fatalf("unexpected missing-key error: %v", err)
+	}
+	missingModel := baseValid
+	missingModel.OpenRouterModel = ""
+	if err := missingModel.validate(); err == nil {
+		t.Fatal("expected error for missing OPENROUTER_MODEL")
+	}
+	badMode := baseValid
+	badMode.OpenRouterJSONMode = "xml"
+	if err := badMode.validate(); err == nil {
+		t.Fatal("expected error for invalid OPENROUTER_JSON_MODE")
+	}
+	badTimeout := baseValid
+	badTimeout.ProviderTimeout = badTimeout.RequestDeadline
+	if err := badTimeout.validate(); err == nil {
+		t.Fatal("expected error when provider timeout >= request deadline")
+	}
+}

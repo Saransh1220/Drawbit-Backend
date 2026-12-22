@@ -8,7 +8,7 @@ Clean modular monolith backend for **Drawbit** (formerly FluxDraw), written in G
 - **Database**: PostgreSQL with `golang-migrate` SQL migrations.
 - **Cache & Real-time PubSub**: Redis for session tracking, rate limiting, and multi-node WebSocket room broadcasting.
 - **Real-time Engine**: WebSockets (`/ws/canvas/:id`) replacing Firestore 50ms polling for live cursors, live element drafting, and presence.
-- **AI Streaming**: Server-Sent Events (`/api/v1/ai/stream`) with progressive line-by-line diagram parsing so nodes and edges render on the canvas incrementally.
+- **AI Generation**: Non-streaming OpenRouter JSON endpoint (`POST /api/v1/ai/generate`) with server-side entitlement checks, PostgreSQL idempotency/credit settlement, encrypted replay payloads, and Redis distributed rate/concurrency limiting. Progressive SSE streaming is deferred to a later phase.
 - **Encryption**: AES-256-GCM server-side encryption at rest for canvas payloads.
 
 ## Project Structure
@@ -28,7 +28,7 @@ drawbit-backend/
 │   │   ├── collaboration/       # WebSockets room hub & Redis Pub/Sub presence/cursors
 │   │   ├── billing/             # Dodo Payments checkout, portal, HMAC-SHA256 webhooks
 │   │   ├── feedback/            # Feedback reports & S3 presigned uploads
-│   │   └── ai/                  # Gemini streaming client & progressive Mermaid chunker
+│   │   └── ai/                  # OpenRouter adapter, validators, credit settlement, Redis limits
 │   └── shared/                  # Config, PostgreSQL, Redis, S3/MinIO, AES-256-GCM crypto
 ├── pkg/                         # Reusable packages (response envelopes, SSE writer, errors)
 ├── db/migrations/               # Up and Down SQL migration files
@@ -85,6 +85,22 @@ FROM dodo_webhook_events
 WHERE outcome = 'unresolved'
 ORDER BY created_at;
 ```
+
+## OpenRouter AI Generation
+
+AI generation is disabled by default (`DRAWBIT_AI_ENABLED=false`). To enable it locally for canvas streaming and the JSON generation API:
+
+```dotenv
+DRAWBIT_AI_ENABLED=true
+OPENROUTER_API_KEY=<your-local-openrouter-test-key>
+OPENROUTER_MODEL=openrouter/free
+OPENROUTER_JSON_MODE=json_schema
+```
+
+- Set `OPENROUTER_JSON_MODE=json_object` if a model endpoint does not support strict `json_schema` response formatting.
+- Apply migration `000024_ai_generation_requests` before enabling AI.
+- Encrypted replay payloads (5-minute TTL) use the existing `DRAWBIT_AT_REST_KEY_ID` / `DRAWBIT_AT_REST_KEY_B64` keyring when configured; minimal deduplication receipts stay for 24 hours.
+- See [docs/AI_OPENROUTER_CONTRACT.md](docs/AI_OPENROUTER_CONTRACT.md) for the frozen HTTP contract, limits, error codes, lock order, and rollback procedure.
 
 ## Tests and coverage
 

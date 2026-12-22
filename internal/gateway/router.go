@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/drawbit/backend/internal/gateway/middleware"
+	"github.com/drawbit/backend/internal/modules/ai"
 	"github.com/drawbit/backend/internal/modules/auth"
 	"github.com/drawbit/backend/internal/modules/billing/interfaces"
 	"github.com/drawbit/backend/internal/modules/canvas"
@@ -29,6 +30,7 @@ type RouterDeps struct {
 	BillingHandler  *interfaces.Handler
 	CanvasModule    *canvas.Module
 	WorkspaceModule *workspaceHTTP.Handler
+	AIModule        *ai.Module
 }
 
 // NewRouter builds and configures the root Chi HTTP router with all middlewares and routes.
@@ -91,6 +93,9 @@ func NewRouter(deps RouterDeps) http.Handler {
 		}
 		if deps.WorkspaceModule != nil {
 			deps.WorkspaceModule.RegisterRoutes(v1, authMiddleware.RequireAuth)
+		}
+		if deps.AIModule != nil && deps.AIModule.Handler != nil {
+			deps.AIModule.Handler.RegisterRoutes(v1, authMiddleware.RequireAuth)
 		}
 	})
 
