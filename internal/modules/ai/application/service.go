@@ -167,6 +167,10 @@ func (s *Service) generate(ctx context.Context, userID string, rawReq domain.Gen
 	}
 	if err != nil {
 		mappedErr, retry := mapProviderError(err, deadlineCtx.Err())
+		var providerErr *domain.ProviderError
+		if errors.As(err, &providerErr) && providerErr.Reason != "" {
+			s.logger.Info("ai_stream_provider_failure", "request_id", req.RequestID, "reason", providerErr.Reason)
+		}
 		s.failBestEffort(userID, req.RequestID, errorCode(mappedErr))
 		s.logOutcome(req.RequestID, req.Mode, started, errorCode(mappedErr), errorStatus(mappedErr), errorStatus(mappedErr) == http.StatusTooManyRequests, false)
 		return GenerateOutcome{RetryAfter: retry}, mappedErr

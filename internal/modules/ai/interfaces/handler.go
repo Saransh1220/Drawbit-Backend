@@ -13,6 +13,7 @@ import (
 	"github.com/drawbit/backend/internal/modules/ai/application"
 	"github.com/drawbit/backend/internal/modules/ai/domain"
 	auth "github.com/drawbit/backend/internal/modules/auth/interfaces"
+	appErrors "github.com/drawbit/backend/pkg/errors"
 	"github.com/drawbit/backend/pkg/response"
 	"github.com/go-chi/chi/v5"
 )
@@ -121,7 +122,13 @@ func (h *Handler) runStream(w http.ResponseWriter, r *http.Request, userID strin
 			}
 			response.Error(w, err)
 		} else {
-			_ = send("failed", map[string]string{"message": "The AI could not finish this request."})
+			failure := response.ErrorPayload{Code: domain.CodeProviderError, Message: "AI couldn’t finish this request. Try again."}
+			var appErr *appErrors.AppError
+			if errors.As(err, &appErr) && (appErr.Code == domain.CodeProviderInvalid || appErr.Code == domain.CodeTimeout) {
+				failure.Code = appErr.Code
+				failure.Message = appErr.Message
+			}
+			_ = send("failed", failure)
 		}
 		return
 	}

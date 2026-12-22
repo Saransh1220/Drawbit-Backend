@@ -103,6 +103,7 @@ type ProviderError struct {
 	AppErr     error
 	RetryAfter time.Duration
 	StatusCode int
+	Reason     string
 }
 
 func (e *ProviderError) Error() string { return e.AppErr.Error() }

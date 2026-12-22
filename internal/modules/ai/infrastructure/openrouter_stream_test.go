@@ -1,6 +1,8 @@
 package infrastructure
 
 import (
+	"errors"
+	"github.com/drawbit/backend/internal/modules/ai/domain"
 	"io"
 	"strings"
 	"testing"
@@ -43,6 +45,22 @@ func TestOpenRouterStreamRejectsIncompleteOrFailedOutput(t *testing.T) {
 		body := strings.NewReader("data: {\"choices\":[{\"delta\":{\"content\":\"hello\"}}]}\n\n" + suffix)
 		if _, err := readOpenRouterStream(body, func(string) error { return nil }); err == nil {
 			t.Fatalf("accepted incomplete output with suffix %q", suffix)
+		}
+	}
+}
+
+func TestOpenRouterStreamClassifiesModelStop(t *testing.T) {
+	cases := map[string]string{
+		"length":         "length",
+		"content_filter": "filtered",
+		"error":          "unexpected_finish",
+	}
+	for finish, want := range cases {
+		body := strings.NewReader(`data: {"choices":[{"finish_reason":"` + finish + `"}]}` + "\n\n")
+		_, err := readOpenRouterStream(body, func(string) error { return nil })
+		var providerErr *domain.ProviderError
+		if !errors.As(err, &providerErr) || providerErr.Reason != want {
+			t.Fatalf("%s: expected safe reason %s, got %v", finish, want, err)
 		}
 	}
 }
