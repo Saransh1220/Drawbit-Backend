@@ -72,3 +72,24 @@ func TestDetailedNoteStreamAllowsMarkdownUpToLimit(t *testing.T) {
 		t.Fatalf("streamed length %d != %d", streamed.Len(), len(longMarkdown))
 	}
 }
+
+func TestExplainStreamUsesDiagramContextAndGeneralKnowledge(t *testing.T) {
+	streamer := &fakeTextStreamer{chunks: []string{"The gateway can notify the backend.", " The diagram shows their connection."}}
+	req := domain.GenerateRequest{Mode: domain.ModeNodeDocs, SelectedNodeIDs: []string{"gateway"}}
+	var updates []string
+
+	_, err := streamProvider(context.Background(), streamer, domain.ProviderRequest{Mode: domain.ModeNodeDocs}, req, func(update StreamUpdate) error {
+		updates = append(updates, update.Text)
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("stream Explain response: %v", err)
+	}
+	if !streamer.last.PlainText || !strings.Contains(streamer.last.SystemPrompt, "your general engineering knowledge") ||
+		!strings.Contains(streamer.last.SystemPrompt, "Never fabricate specifics") {
+		t.Fatalf("unexpected Explain provider request: %+v", streamer.last)
+	}
+	if len(updates) != 2 || strings.Join(updates, "") != strings.Join(streamer.chunks, "") {
+		t.Fatalf("unexpected Explain updates: %q", updates)
+	}
+}
