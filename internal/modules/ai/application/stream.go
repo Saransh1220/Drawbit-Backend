@@ -13,16 +13,31 @@ type streamingGenerator interface {
 	Stream(context.Context, domain.ProviderRequest, func(string) error) (domain.ProviderResponse, error)
 }
 
+type NibFocusEvent struct {
+	Target string `json:"target"`
+	Reason string `json:"reason,omitempty"`
+}
+
+type NibExplanationEvent struct {
+	Text string   `json:"text"`
+	Refs []string `json:"refs,omitempty"`
+}
+
 type StreamUpdate struct {
-	Flow    *domain.FlowDiagram   `json:"flow,omitempty"`
-	Edit    *domain.LabelEdit     `json:"edit,omitempty"`
-	Text    string                `json:"text,omitempty"`
-	Element *domain.SketchElement `json:"element,omitempty"`
+	Event       string                `json:"-"`
+	Status      string                `json:"code,omitempty"`
+	Focus       *NibFocusEvent        `json:"-"`
+	Explanation *NibExplanationEvent  `json:"-"`
+	Op          *domain.NibOperation  `json:"op,omitempty"`
+	Flow        *domain.FlowDiagram   `json:"flow,omitempty"`
+	Edit        *domain.LabelEdit     `json:"edit,omitempty"`
+	Text        string                `json:"text,omitempty"`
+	Element     *domain.SketchElement `json:"element,omitempty"`
 }
 
 func (s *Service) Stream(ctx context.Context, userID string, req domain.GenerateRequest, emit func(StreamUpdate) error) (GenerateOutcome, error) {
-	if req.Mode != domain.ModeDiagram && req.Mode != domain.ModeSketch && req.Mode != domain.ModeNodeDocs {
-		return GenerateOutcome{}, domain.ErrInvalidRequest("Choose a diagram, sketch, or selection explanation.")
+	if req.Mode != domain.ModeDiagram && req.Mode != domain.ModeSketch && req.Mode != domain.ModeNodeDocs && req.Mode != domain.ModeNib {
+		return GenerateOutcome{}, domain.ErrInvalidRequest("Choose a diagram, sketch, selection explanation, or Nib turn.")
 	}
 	return s.generate(ctx, userID, req, emit)
 }
@@ -74,6 +89,9 @@ func readSketchPreview(content string) []domain.SketchElement {
 }
 
 func streamProvider(ctx context.Context, generator streamingGenerator, req domain.ProviderRequest, input domain.GenerateRequest, emit func(StreamUpdate) error) (domain.ProviderResponse, error) {
+	if req.Mode == domain.ModeNib {
+		return streamNib(ctx, generator, req, input, emit)
+	}
 	if req.Mode == domain.ModeDiagram {
 		return streamFlow(ctx, generator, req, input, emit)
 	}

@@ -85,13 +85,17 @@ func ValidateRequest(req GenerateRequest) (GenerateRequest, error) {
 	req.RequestID = strings.ToLower(strings.TrimSpace(req.RequestID))
 
 	switch req.Mode {
-	case ModeDiagram, ModeSketch, ModeNodeDocs:
+	case ModeDiagram, ModeSketch, ModeNodeDocs, ModeNib:
 	default:
-		return GenerateRequest{}, ErrInvalidRequest("mode must be diagram, sketch, or node_docs.")
+		return GenerateRequest{}, ErrInvalidRequest("mode must be diagram, sketch, node_docs, or nib.")
+	}
+
+	if req.Mode != ModeNib && HasNibOnlyFields(req) {
+		return GenerateRequest{}, ErrInvalidRequest("Nib-only fields are not allowed for this mode.")
 	}
 
 	req.Prompt = strings.TrimSpace(req.Prompt)
-	if req.Mode == ModeDiagram || req.Mode == ModeSketch {
+	if req.Mode == ModeDiagram || req.Mode == ModeSketch || req.Mode == ModeNib {
 		if req.Prompt == "" {
 			return GenerateRequest{}, ErrInvalidRequest("prompt is required for this mode.")
 		}
@@ -115,6 +119,9 @@ func ValidateRequest(req GenerateRequest) (GenerateRequest, error) {
 		}
 	}
 
+	if req.Mode == ModeNib {
+		return validateNibRequest(req)
+	}
 	if req.Mode == ModeNodeDocs || ((req.Mode == ModeSketch || req.Mode == ModeDiagram) && len(req.SelectedNodeIDs) > 0) {
 		return validateNodeDocsRequest(req)
 	}

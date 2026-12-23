@@ -144,6 +144,7 @@ const (
 // AIConfig holds settings for server-side OpenRouter AI generation.
 type AIConfig struct {
 	Enabled                 bool
+	NibEnabled              bool
 	OpenRouterAPIKey        string
 	OpenRouterModel         string
 	OpenRouterJSONMode      string
@@ -259,6 +260,10 @@ func Load() (*Config, error) {
 	if err != nil {
 		return nil, fmt.Errorf("DRAWBIT_AI_ENABLED must be a boolean")
 	}
+	nibEnabled, err := strconv.ParseBool(getEnv("DRAWBIT_NIB_ENABLED", "false"))
+	if err != nil {
+		return nil, fmt.Errorf("DRAWBIT_NIB_ENABLED must be a boolean")
+	}
 	aiReasoningEnabled, err := strconv.ParseBool(getEnv("OPENROUTER_REASONING_ENABLED", "false"))
 	if err != nil {
 		return nil, fmt.Errorf("OPENROUTER_REASONING_ENABLED must be a boolean")
@@ -315,6 +320,7 @@ func Load() (*Config, error) {
 		},
 		AI: AIConfig{
 			Enabled:                 aiEnabled,
+			NibEnabled:              nibEnabled,
 			OpenRouterAPIKey:        strings.TrimSpace(getEnv("OPENROUTER_API_KEY", "")),
 			OpenRouterModel:         strings.TrimSpace(getEnv("OPENROUTER_MODEL", "")),
 			OpenRouterJSONMode:      strings.TrimSpace(getEnv("OPENROUTER_JSON_MODE", AIJSONModeSchema)),

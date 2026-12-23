@@ -60,41 +60,57 @@ type ContextSummary struct {
 }
 
 type NodeInput struct {
-	ID    string `json:"id"`
-	Label string `json:"label"`
-	Type  string `json:"type"`
+	ID     string `json:"id"`
+	Label  string `json:"label"`
+	Type   string `json:"type"`
+	Locked bool   `json:"locked,omitempty"`
 }
 
 type EdgeInput struct {
+	ID     string `json:"id,omitempty"`
 	FromID string `json:"fromId"`
 	ToID   string `json:"toId"`
 	Label  string `json:"label,omitempty"`
 }
 
 type GenerateRequest struct {
-	SelectionEdit   bool            `json:"selectionEdit,omitempty"`
-	DetailedNote    bool            `json:"detailedNote,omitempty"`
-	RequestID       string          `json:"requestId"`
-	Mode            Mode            `json:"mode"`
-	Prompt          string          `json:"prompt,omitempty"`
-	Theme           Theme           `json:"theme,omitempty"`
-	Context         *ContextSummary `json:"context,omitempty"`
-	SelectedNodeIDs []string        `json:"selectedNodeIds,omitempty"`
-	Nodes           []NodeInput     `json:"nodes,omitempty"`
-	Edges           []EdgeInput     `json:"edges,omitempty"`
+	SelectionEdit   bool             `json:"selectionEdit,omitempty"`
+	DetailedNote    bool             `json:"detailedNote,omitempty"`
+	NibVersion      int              `json:"nibVersion,omitempty"`
+	NibScope        string           `json:"nibScope,omitempty"`
+	NibIntent       string           `json:"nibIntent,omitempty"`
+	CanvasID        string           `json:"canvasId,omitempty"`
+	NibContext      *NibContextMeta  `json:"nibContext,omitempty"`
+	NibNotes        []NibNoteInput   `json:"nibNotes,omitempty"`
+	NibHistory      []NibHistoryTurn `json:"nibHistory,omitempty"`
+	RequestID       string           `json:"requestId"`
+	Mode            Mode             `json:"mode"`
+	Prompt          string           `json:"prompt,omitempty"`
+	Theme           Theme            `json:"theme,omitempty"`
+	Context         *ContextSummary  `json:"context,omitempty"`
+	SelectedNodeIDs []string         `json:"selectedNodeIds,omitempty"`
+	Nodes           []NodeInput      `json:"nodes,omitempty"`
+	Edges           []EdgeInput      `json:"edges,omitempty"`
 }
 
 // Fingerprint computes a canonical SHA-256 digest of the validated request input
 // so duplicate request IDs can distinguish safe retries from conflicting bodies.
 func (r GenerateRequest) Fingerprint() [32]byte {
 	type canonical struct {
-		Mode            Mode            `json:"mode"`
-		Prompt          string          `json:"prompt"`
-		Theme           Theme           `json:"theme"`
-		Context         *ContextSummary `json:"context,omitempty"`
-		SelectedNodeIDs []string        `json:"selectedNodeIds,omitempty"`
-		Nodes           []NodeInput     `json:"nodes,omitempty"`
-		Edges           []EdgeInput     `json:"edges,omitempty"`
+		Mode            Mode             `json:"mode"`
+		Prompt          string           `json:"prompt"`
+		Theme           Theme            `json:"theme"`
+		Context         *ContextSummary  `json:"context,omitempty"`
+		SelectedNodeIDs []string         `json:"selectedNodeIds,omitempty"`
+		Nodes           []NodeInput      `json:"nodes,omitempty"`
+		Edges           []EdgeInput      `json:"edges,omitempty"`
+		NibVersion      int              `json:"nibVersion,omitempty"`
+		NibScope        string           `json:"nibScope,omitempty"`
+		NibIntent       string           `json:"nibIntent,omitempty"`
+		CanvasID        string           `json:"canvasId,omitempty"`
+		NibContext      *NibContextMeta  `json:"nibContext,omitempty"`
+		NibNotes        []NibNoteInput   `json:"nibNotes,omitempty"`
+		NibHistory      []NibHistoryTurn `json:"nibHistory,omitempty"`
 	}
 	payload, _ := json.Marshal(canonical{
 		Mode:            r.Mode,
@@ -104,6 +120,13 @@ func (r GenerateRequest) Fingerprint() [32]byte {
 		SelectedNodeIDs: r.SelectedNodeIDs,
 		Nodes:           r.Nodes,
 		Edges:           r.Edges,
+		NibVersion:      r.NibVersion,
+		NibScope:        r.NibScope,
+		NibIntent:       r.NibIntent,
+		CanvasID:        r.CanvasID,
+		NibContext:      r.NibContext,
+		NibNotes:        r.NibNotes,
+		NibHistory:      r.NibHistory,
 	})
 	return sha256.Sum256(payload)
 }
@@ -176,6 +199,7 @@ type FlowDiagram struct {
 type GenerateResponse struct {
 	Flow             *FlowDiagram   `json:"flow,omitempty"`
 	Edits            []LabelEdit    `json:"edits,omitempty"`
+	Nib              *NibResult     `json:"nib,omitempty"`
 	MetadataOnly     bool           `json:"-"`
 	RequestID        string         `json:"requestId"`
 	Answer           string         `json:"answer,omitempty"`

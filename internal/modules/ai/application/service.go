@@ -86,7 +86,14 @@ func (s *Service) Enabled() bool {
 	return s != nil && s.cfg.Enabled && s.generator != nil && s.store != nil && s.limiter != nil
 }
 
+func (s *Service) NibEnabled() bool {
+	return s.Enabled() && s.cfg.NibEnabled
+}
+
 func (s *Service) Generate(ctx context.Context, userID string, rawReq domain.GenerateRequest) (GenerateOutcome, error) {
+	if rawReq.Mode == domain.ModeNib {
+		return GenerateOutcome{}, domain.ErrInvalidRequest("Nib mode requires the streaming endpoint.")
+	}
 	return s.generate(ctx, userID, rawReq, nil)
 }
 
@@ -99,6 +106,9 @@ func (s *Service) generate(ctx context.Context, userID string, rawReq domain.Gen
 		return GenerateOutcome{}, appErrors.NewUnauthorized("Authentication is required.")
 	}
 
+	if rawReq.Mode == domain.ModeNib && !s.NibEnabled() {
+		return GenerateOutcome{}, domain.ErrDisabled()
+	}
 	if rawReq.SelectionEdit && (emit == nil || rawReq.Mode != domain.ModeNodeDocs) {
 		return GenerateOutcome{}, domain.ErrInvalidRequest("Selection edits require a canvas stream.")
 	}
@@ -137,6 +147,9 @@ func (s *Service) generate(ctx context.Context, userID string, rawReq domain.Gen
 	}
 	if req.DetailedNote {
 		fp = sha256.Sum256(append([]byte("detailed-note:v1:"), fp[:]...))
+	}
+	if req.Mode == domain.ModeNib {
+		fp = sha256.Sum256(append([]byte("nib:v1:"), fp[:]...))
 	}
 	if emit != nil {
 		fp = sha256.Sum256(append([]byte("canvas-stream:v1:"), fp[:]...))
@@ -196,7 +209,10 @@ func (s *Service) generate(ctx context.Context, userID string, rawReq domain.Gen
 	}
 
 	var validated domain.GenerateResponse
-	if emit != nil && req.Mode == domain.ModeDiagram {
+	if emit != nil && req.Mode == domain.ModeNib {
+		validated.RequestID = req.RequestID
+		validated.Nib, err = domain.CompleteNibResult(req, providerResp.Content)
+	} else if emit != nil && req.Mode == domain.ModeDiagram {
 		validated.RequestID = req.RequestID
 		validated.Flow, err = completeFlow(providerResp.Content)
 	} else if req.SelectionEdit {
@@ -259,7 +275,7 @@ func (s *Service) maxTokensForMode(mode domain.Mode) int {
 	switch mode {
 	case domain.ModeSketch:
 		return s.cfg.MaxOutputTokensSketch
-	case domain.ModeNodeDocs:
+	case domain.ModeNodeDocs, domain.ModeNib:
 		return s.cfg.MaxOutputTokensNodeDocs
 	default:
 		return s.cfg.MaxOutputTokensDiagram

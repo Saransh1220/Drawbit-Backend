@@ -51,6 +51,7 @@ type TranscribeResponse struct {
 type CapabilitiesResponse struct {
 	AIEnabled  bool `json:"aiEnabled"`
 	STTEnabled bool `json:"sttEnabled"`
+	NibEnabled bool `json:"nibEnabled"`
 }
 
 // SniffAudioFormat verifies the container signature from leading magic bytes

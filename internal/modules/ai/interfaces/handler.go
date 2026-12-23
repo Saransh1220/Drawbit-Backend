@@ -56,6 +56,7 @@ func (h *Handler) capabilities(w http.ResponseWriter, _ *http.Request) {
 	response.OK(w, domain.CapabilitiesResponse{
 		AIEnabled:  h.service.Enabled(),
 		STTEnabled: h.transcribeService.Enabled(),
+		NibEnabled: h.service.NibEnabled(),
 	})
 }
 
@@ -259,7 +260,18 @@ func (h *Handler) runStream(w http.ResponseWriter, r *http.Request, userID strin
 		return controller.Flush()
 	}
 	outcome, err := h.service.Stream(r.Context(), userID, req, func(update application.StreamUpdate) error {
-		return send("update", update)
+		switch update.Event {
+		case "status":
+			return send("status", map[string]string{"code": update.Status})
+		case "focus":
+			return send("focus", update.Focus)
+		case "explanation":
+			return send("explanation", update.Explanation)
+		case "preview":
+			return send("preview", map[string]any{"op": update.Op})
+		default:
+			return send("update", update)
+		}
 	})
 	if err != nil {
 		if sequence == 0 {
