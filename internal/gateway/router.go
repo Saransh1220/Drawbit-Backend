@@ -8,6 +8,7 @@ import (
 
 	"github.com/drawbit/backend/internal/gateway/middleware"
 	"github.com/drawbit/backend/internal/modules/ai"
+	"github.com/drawbit/backend/internal/modules/architecture"
 	"github.com/drawbit/backend/internal/modules/auth"
 	"github.com/drawbit/backend/internal/modules/billing/interfaces"
 	"github.com/drawbit/backend/internal/modules/canvas"
@@ -88,6 +89,9 @@ func NewRouter(deps RouterDeps) http.Handler {
 		deps.AuthModule.RegisterRoutes(v1, authMiddleware.RequireAuth)
 		deps.BillingHandler.RegisterRoutes(v1, authMiddleware.RequireAuth)
 
+		if deps.DBPool != nil {
+			architecture.Register(v1, deps.DBPool, authMiddleware.RequireAuth)
+		}
 		if deps.CanvasModule != nil {
 			deps.CanvasModule.RegisterRoutes(v1, authMiddleware.RequireAuth, deps.Config.CORS.AllowedOrigins)
 		}
