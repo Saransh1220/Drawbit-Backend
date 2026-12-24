@@ -142,3 +142,45 @@ func TestServiceCleansUpAndRedactsLogs(t *testing.T) {
 		t.Fatalf("unexpected rate limit outcome: err=%v retry=%v fail=%d", err, out.RetryAfter, store2.failCount)
 	}
 }
+
+func TestMaxTokensForMode_NibReasoningHeadroom(t *testing.T) {
+	cfg := testAICfg()
+	cfg.MaxOutputTokensNodeDocs = 3072
+	svc := NewService(cfg, 10, nil, nil, nil)
+	if got := svc.maxTokensForMode(domain.ModeNib); got != 3072 {
+		t.Fatalf("reasoning disabled: got %d, want 3072", got)
+	}
+	if got := svc.maxTokensForMode(domain.ModeNodeDocs); got != 3072 {
+		t.Fatalf("node_docs reasoning disabled: got %d, want 3072", got)
+	}
+
+	cfg.ReasoningEnabled = true
+	svc = NewService(cfg, 10, nil, nil, nil)
+	if got := svc.maxTokensForMode(domain.ModeNib); got != 8192 {
+		t.Fatalf("reasoning enabled: got %d, want 8192", got)
+	}
+	if got := svc.maxTokensForMode(domain.ModeNodeDocs); got != 3072 {
+		t.Fatalf("node_docs should stay unchanged: got %d, want 3072", got)
+	}
+
+	cfg.MaxOutputTokensNodeDocs = 12288
+	svc = NewService(cfg, 10, nil, nil, nil)
+	if got := svc.maxTokensForMode(domain.ModeNib); got != 12288 {
+		t.Fatalf("explicit higher limit should be preserved: got %d, want 12288", got)
+	}
+
+	cfg.Provider = config.AIProviderGroq
+	cfg.MaxOutputTokensNodeDocs = 3072
+	cfg.ReasoningEnabled = true
+	svc = NewService(cfg, 10, nil, nil, nil)
+	if got := svc.maxTokensForMode(domain.ModeNib); got != 4096 {
+		t.Fatalf("groq nib should stay capped at 4096 floor even with OPENROUTER_REASONING_ENABLED=true: got %d", got)
+	}
+	if got := svc.ProviderName(); got != "" {
+		t.Fatalf("disabled service ProviderName() = %q, want empty", got)
+	}
+	enabledSvc := NewService(cfg, 10, fakeGen(nil), &fakeStore{}, &fakeLimiter{})
+	if got := enabledSvc.ProviderName(); got != config.AIProviderGroq {
+		t.Fatalf("ProviderName() = %q, want %q", got, config.AIProviderGroq)
+	}
+}

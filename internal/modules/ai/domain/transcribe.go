@@ -49,9 +49,10 @@ type TranscribeResponse struct {
 
 // CapabilitiesResponse reports server-side AI feature availability to authenticated clients.
 type CapabilitiesResponse struct {
-	AIEnabled  bool `json:"aiEnabled"`
-	STTEnabled bool `json:"sttEnabled"`
-	NibEnabled bool `json:"nibEnabled"`
+	AIEnabled  bool   `json:"aiEnabled"`
+	STTEnabled bool   `json:"sttEnabled"`
+	NibEnabled bool   `json:"nibEnabled"`
+	AIProvider string `json:"aiProvider,omitempty"`
 }
 
 // SniffAudioFormat verifies the container signature from leading magic bytes

@@ -1,6 +1,7 @@
 package domain
 
 import (
+	"strings"
 	"testing"
 )
 
@@ -21,6 +22,11 @@ func TestValidateRequest_Nib(t *testing.T) {
 		Edges: []EdgeInput{
 			{FromID: "n1", ToID: "n2", Label: "POST"},
 		},
+		NibAvailableNotes: []NibNoteMeta{
+			{ID: "note-1", Title: "Idempotency Notes"},
+			{ID: "note-1", Title: "Duplicate ignored"},
+			{ID: "bad", Title: "<script>alert(1)</script>"},
+		},
 	}
 
 	got, err := ValidateRequest(base)
@@ -29,6 +35,9 @@ func TestValidateRequest_Nib(t *testing.T) {
 	}
 	if got.NibScope != NibScopeSelection || len(got.SelectedNodeIDs) != 1 {
 		t.Fatalf("unexpected validated nib request: %+v", got)
+	}
+	if len(got.NibAvailableNotes) != 1 || got.NibAvailableNotes[0].Title != "Idempotency Notes" {
+		t.Fatalf("expected sanitized single note meta, got %+v", got.NibAvailableNotes)
 	}
 
 	// Reject Nib-only fields on legacy modes.
@@ -65,117 +74,114 @@ func TestValidateRequest_Nib(t *testing.T) {
 	}
 }
 
-func TestCompleteNibResult_Validation(t *testing.T) {
-	req := GenerateRequest{
-		RequestID: "11111111-1111-4111-8111-111111111111",
-		Mode:      ModeNib,
-		Prompt:    "Demonstrate an idempotency check.",
-		Nodes: []NodeInput{
-			{ID: "n1", Label: "Webhook", Type: "rectangle"},
-			{ID: "n2", Label: "Charge", Type: "rectangle"},
-		},
-	}
-
-	valid := `{
-		"steps": [
-			{"kind":"focus","target":"n1","reason":"Callback entry"},
-			{"kind":"explain","text":"A duplicate callback could trigger the charge step twice.","refs":["n1","n2"]},
-			{"kind":"node","id":"p1","label":"Idempotency Check","nodeKind":"decision"},
-			{"kind":"edge","id":"e1","from":"n1","to":"p1","label":"Key"},
-			{"kind":"edit_label","target":"n2","label":"Charge Once"},
-			{"kind":"note","title":"Idempotency","markdown":"## Overview\nStore provider event IDs."}
-		],
-		"coverage": "Reviewed 2 nodes and 0 edges."
-	}`
-	res, err := CompleteNibResult(req, valid)
-	if err != nil {
-		t.Fatalf("expected valid result, got %v", err)
-	}
-	if len(res.Ops) != 4 || res.SuggestedNote == nil || res.Answer == "" {
-		t.Fatalf("unexpected nib result: %+v", res)
-	}
-
-	// Unknown target must fail.
-	badTarget := `{"steps":[{"kind":"focus","target":"unknown"}]}`
-	if _, err := CompleteNibResult(req, badTarget); err == nil {
-		t.Fatal("expected error for unknown focus target")
-	}
-
-	// Unsafe HTML must fail.
-	unsafe := `{"steps":[{"kind":"explain","text":"<script>alert(1)</script>"}]}`
-	if _, err := CompleteNibResult(req, unsafe); err == nil {
-		t.Fatal("expected error for unsafe HTML in explanation")
-	}
-
-	// Edit targeting non-existent node must fail.
-	badEdit := `{"steps":[{"kind":"node","id":"p1","label":"New","nodeKind":"step"},{"kind":"edit_label","target":"p1","label":"Nope"}]}`
-	if _, err := CompleteNibResult(req, badEdit); err == nil {
-		t.Fatal("expected error when edit_label targets a proposed rather than existing node")
-	}
-
-	// Typed top-level wire payload with alphabetically ordered keys (answer, edges, nodes) on blank canvas.
+func TestCompleteNibToolTurn_AllCapabilitiesAndSafety(t *testing.T) {
 	blankReq := GenerateRequest{
 		RequestID:  "11111111-1111-4111-8111-111111111111",
 		Mode:       ModeNib,
-		Prompt:     "sketch payment flow",
+		Prompt:     "How does a video call work?",
 		NibVersion: 1,
 		NibScope:   NibScopeCanvas,
 	}
-	typedBlank := `{"answer":"Start leads to validation and outcome.","edges":[{"id":"e1","from":"p1","to":"p2","label":"Check"}],"nodes":[{"id":"p1","label":"Start","nodeKind":"terminal"},{"id":"p2","label":"Validate","nodeKind":"decision"}]}`
-	blankRes, err := CompleteNibResult(blankReq, typedBlank)
-	if err != nil {
-		t.Fatalf("expected valid typed blank-canvas result, got %v", err)
-	}
-	if len(blankRes.Ops) != 3 || blankRes.Answer == "" {
-		t.Fatalf("unexpected blank-canvas nib result: %+v", blankRes)
-	}
-}
 
-func TestNibIntentAndCanvasCommands(t *testing.T) {
-	req := GenerateRequest{
-		Mode: ModeNib, NibIntent: NibIntentEdit,
-		Nodes: []NodeInput{{ID: "n1", Type: "rectangle"}, {ID: "n2", Type: "diamond"}},
+	// 1. Plain conversational text without tools.
+	plainRes, err := CompleteNibToolTurn(blankReq, "Idempotency ensures repeating a request has the same effect.", nil)
+	if err != nil || plainRes.Answer == "" || len(plainRes.Ops) != 0 {
+		t.Fatalf("expected plain conversational result, got %+v err=%v", plainRes, err)
+	}
+
+	// 2. create_diagram + create_note combined.
+	diagRes, err := CompleteNibToolTurn(blankReq, "", []ToolCall{
+		{
+			ID:   "c1",
+			Name: ToolCreateDiagram,
+			Arguments: `{"title":"Payment flow","subtitle":"Green = success.","answer":"Drafted the flow.","nodes":[
+				{"id":"p1","label":"Start","nodeKind":"terminal","tone":"success","lane":"main"},
+				{"id":"p2","label":"Validate","nodeKind":"decision","tone":"neutral","lane":"main"}
+			],"edges":[
+				{"id":"e1","from":"p1","to":"p2","label":"Check","role":"primary"},
+				{"id":"e2","from":"p2","to":"p99","label":"Dangling","role":"error"}
+			]}`,
+		},
+		{
+			ID:        "c2",
+			Name:      ToolCreateNote,
+			Arguments: `{"title":"Notes","markdown":"## Overview\nUse idempotency keys."}`,
+		},
+	})
+	if err != nil || len(diagRes.Ops) != 4 || diagRes.Title != "Payment flow" || diagRes.SuggestedNote == nil {
+		t.Fatalf("unexpected diagram+note result: %+v err=%v", diagRes, err)
+	}
+
+	// 3. create_mermaid_diagram accepted; conflicting create_diagram + create_mermaid_diagram rejected.
+	mermaidRes, err := CompleteNibToolTurn(blankReq, "", []ToolCall{
+		{ID: "c1", Name: ToolCreateMermaidDiagram, Arguments: `{"title":"Schema","subtitle":"","answer":"Drafted ER.","mermaid":"erDiagram\nUSER ||--o{ ORDER : places"}`},
+	})
+	if err != nil || !strings.HasPrefix(mermaidRes.Mermaid, "erDiagram\n") {
+		t.Fatalf("expected mermaid result, got %+v err=%v", mermaidRes, err)
+	}
+	if _, err := CompleteNibToolTurn(blankReq, "", []ToolCall{
+		{ID: "c1", Name: ToolCreateDiagram, Arguments: `{"title":"A","subtitle":"","answer":"","nodes":[{"id":"p1","label":"S","nodeKind":"terminal","tone":"success","lane":"main"}],"edges":[]}`},
+		{ID: "c2", Name: ToolCreateMermaidDiagram, Arguments: `{"title":"B","subtitle":"","answer":"","mermaid":"erDiagram\nA ||--o{ B : links"}`},
+	}); err == nil {
+		t.Fatal("expected conflicting diagrams error")
+	}
+
+	// 4. Existing graph tools: explain_nodes, add_steps (echo skip + collision reject), recolor_shapes, rename_shapes, move_shapes.
+	graphReq := GenerateRequest{
+		Mode:  ModeNib,
+		Nodes: []NodeInput{{ID: "n1", Label: "Auth valid?", Type: "diamond"}, {ID: "n2", Label: "Signaling", Type: "rectangle"}},
 		Edges: []EdgeInput{{ID: "a1", FromID: "n1", ToID: "n2"}},
 	}
-	payload := `{"answer":"Reroute the payment check.","moves":[{"target":"n2","near":"n1","direction":"down"}],"rewires":[{"target":"a1","from":"n1","to":""}]}`
-	result, err := CompleteNibResult(req, payload)
-	if err != nil || len(result.Ops) != 2 || result.Ops[0].Direction != "down" || result.Ops[1].To != "" {
-		t.Fatalf("unexpected edit response: %+v %v", result, err)
+	mixedRes, err := CompleteNibToolTurn(graphReq, "", []ToolCall{
+		{ID: "c1", Name: ToolExplainNodes, Arguments: `{"answer":"Auth gates signaling.","focus":[{"target":"n1","reason":"Checks token.","markdown":"**JWT** verification."}]}`},
+		{ID: "c2", Name: ToolAddSteps, Arguments: `{"answer":"Added rate limit.","nodes":[{"id":"n1","label":"Auth valid?","nodeKind":"decision","tone":"neutral","lane":"main"},{"id":"p1","label":"Rate limit","nodeKind":"step","tone":"neutral","lane":"above"}],"edges":[{"id":"e1","from":"p1","to":"n2","label":"allow","role":"primary"}],"rewires":[{"target":"a1","from":"n1","to":"p1"}]}`},
+		{ID: "c3", Name: ToolRecolorShapes, Arguments: `{"answer":"Styled blue.","styles":[{"target":"n1","fillColor":"#1E3A5F","strokeColor":"#60a5fa","textColor":"#f8fafc"}]}`},
+		{ID: "c4", Name: ToolRenameShapes, Arguments: `{"answer":"Renamed.","edits":[{"target":"n1","label":"Token valid?"}]}`},
+		{ID: "c5", Name: ToolMoveShapes, Arguments: `{"answer":"Shifted.","moves":[{"target":"n2","near":"n1","direction":"down"}]}`},
+	})
+	if err != nil {
+		t.Fatalf("expected combined existing-graph tools to succeed, got %v", err)
 	}
-	req.NibIntent = NibIntentExplain
-	result, err = CompleteNibResult(req, payload)
-	if err != nil || len(result.Ops) != 0 {
-		t.Fatalf("explanation exposed edit operations: %+v %v", result, err)
+	if len(mixedRes.Ops) != 6 {
+		t.Fatalf("expected 6 ops (echoed n1 skipped), got %+v", mixedRes.Ops)
 	}
-	req.NibIntent = NibIntentEdit
-	for _, bad := range []string{
-		`{"rewires":[{"target":"bad","from":"n1","to":"n2"}]}`,
-		`{"rewires":[{"target":"a1","from":"n1","to":"bad"}]}`,
-		`{"moves":[{"target":"n1","near":"n2","direction":"arbitrary"}]}`,
+	if mixedRes.Ops[3].Kind != "edit_style" || mixedRes.Ops[3].FillColor != "#1e3a5f" {
+		t.Fatalf("expected normalized edit_style, got %+v", mixedRes.Ops[3])
+	}
+
+	// Colliding alias with different label still rejected.
+	if _, err := CompleteNibToolTurn(graphReq, "", []ToolCall{
+		{ID: "c1", Name: ToolAddSteps, Arguments: `{"answer":"","nodes":[{"id":"n1","label":"Rate limit","nodeKind":"step","tone":"neutral","lane":"main"}],"edges":[],"rewires":[]}`},
+	}); err == nil || !strings.Contains(err.Error(), "duplicate or invalid node alias") {
+		t.Fatalf("expected collision error, got %v", err)
+	}
+
+	// Invalid color, unsafe HTML, unknown tool, and clarification+mutation must fail.
+	for _, calls := range [][]ToolCall{
+		{{ID: "c1", Name: ToolRecolorShapes, Arguments: `{"answer":"","styles":[{"target":"n1","fillColor":"blue","strokeColor":"","textColor":""}]}`}},
+		{{ID: "c1", Name: ToolExplainNodes, Arguments: `{"answer":"<script>x</script>","focus":[]}`}},
+		{{ID: "c1", Name: "delete_database", Arguments: `{}`}},
+		{
+			{ID: "c1", Name: ToolRecolorShapes, Arguments: `{"answer":"","styles":[{"target":"n1","fillColor":"#112233","strokeColor":"","textColor":""}]}`},
+			{ID: "c2", Name: ToolAskClarification, Arguments: `{"question":"Which color?","options":["Blue"]}`},
+		},
+		{{ID: "c1", Name: ToolCreateDiagram, Arguments: `{not-json`}},
 	} {
-		if _, err := CompleteNibResult(req, bad); err == nil {
-			t.Fatalf("accepted invalid edit: %s", bad)
+		if _, err := CompleteNibToolTurn(graphReq, "", calls); err == nil {
+			t.Fatalf("expected tool call batch to fail: %+v", calls)
 		}
 	}
-}
 
-func TestNibFocusMarkdownForExistingAndProposedNodes(t *testing.T) {
-	req := GenerateRequest{
-		Mode: ModeNib, NibIntent: NibIntentEdit,
-		Nodes: []NodeInput{{ID: "n1", Type: "rectangle"}},
+	// 5. Standalone ask_clarification sanitizes unsafe options and preserves safe chips.
+	clarifyRes, err := CompleteNibToolTurn(graphReq, "", []ToolCall{
+		{ID: "c1", Name: ToolAskClarification, Arguments: `{"question":"Which nodes should I recolor?","options":["Selected nodes","Whole diagram","<script>bad</script>"]}`},
+	})
+	if err != nil || clarifyRes.Clarification == nil || len(clarifyRes.Clarification.Options) != 2 {
+		t.Fatalf("unexpected clarification result: %+v err=%v", clarifyRes, err)
 	}
-	raw := `{"answer":"Add a retry check.","nodes":[{"id":"p1","label":"Check retry","nodeKind":"decision"}],"focus":[{"target":"n1","reason":"Validate input.","markdown":"**Validate** required fields."},{"target":"p1","reason":"Check the previous attempt.","markdown":"- Read the prior result."}]}`
-	result, err := CompleteNibResult(req, raw)
-	if err != nil || len(result.Steps) != 4 {
-		t.Fatalf("unexpected response: %+v %v", result, err)
-	}
-	if result.Steps[1].Markdown != "**Validate** required fields." || result.Steps[2].Markdown != "- Read the prior result." {
-		t.Fatalf("missing per-node Markdown: %+v", result.Steps)
-	}
-	req.NibIntent = NibIntentExplain
-	unsafe := `{"answer":"Validate first.","focus":[{"target":"n1","reason":"Validate input.","markdown":"<script>alert(1)</script>"}]}`
-	result, err = CompleteNibResult(req, unsafe)
-	if err != nil || result.Steps[0].Markdown != "" {
-		t.Fatalf("unsafe Markdown should be dropped: %+v %v", result, err)
+
+	// 6. Empty answer & no tool calls rejected.
+	if _, err := CompleteNibToolTurn(blankReq, "   ", nil); err == nil {
+		t.Fatal("expected error for empty tool turn")
 	}
 }

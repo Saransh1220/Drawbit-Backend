@@ -13,6 +13,10 @@ type streamingGenerator interface {
 	Stream(context.Context, domain.ProviderRequest, func(string) error) (domain.ProviderResponse, error)
 }
 
+type toolStreamingGenerator interface {
+	StreamTools(context.Context, domain.ProviderRequest, func(domain.ProviderStreamEvent) error) (domain.ProviderResponse, error)
+}
+
 type NibFocusEvent struct {
 	Target string `json:"target"`
 	Reason string `json:"reason,omitempty"`
@@ -23,16 +27,23 @@ type NibExplanationEvent struct {
 	Refs []string `json:"refs,omitempty"`
 }
 
+type NibMetaEvent struct {
+	Title    string `json:"title,omitempty"`
+	Subtitle string `json:"subtitle,omitempty"`
+}
+
 type StreamUpdate struct {
-	Event       string                `json:"-"`
-	Status      string                `json:"code,omitempty"`
-	Focus       *NibFocusEvent        `json:"-"`
-	Explanation *NibExplanationEvent  `json:"-"`
-	Op          *domain.NibOperation  `json:"op,omitempty"`
-	Flow        *domain.FlowDiagram   `json:"flow,omitempty"`
-	Edit        *domain.LabelEdit     `json:"edit,omitempty"`
-	Text        string                `json:"text,omitempty"`
-	Element     *domain.SketchElement `json:"element,omitempty"`
+	Event         string                   `json:"-"`
+	Status        string                   `json:"code,omitempty"`
+	Meta          *NibMetaEvent            `json:"-"`
+	Focus         *NibFocusEvent           `json:"-"`
+	Explanation   *NibExplanationEvent     `json:"-"`
+	Clarification *domain.NibClarification `json:"-"`
+	Op            *domain.NibOperation     `json:"op,omitempty"`
+	Flow          *domain.FlowDiagram      `json:"flow,omitempty"`
+	Edit          *domain.LabelEdit        `json:"edit,omitempty"`
+	Text          string                   `json:"text,omitempty"`
+	Element       *domain.SketchElement    `json:"element,omitempty"`
 }
 
 func (s *Service) Stream(ctx context.Context, userID string, req domain.GenerateRequest, emit func(StreamUpdate) error) (GenerateOutcome, error) {
@@ -90,7 +101,11 @@ func readSketchPreview(content string) []domain.SketchElement {
 
 func streamProvider(ctx context.Context, generator streamingGenerator, req domain.ProviderRequest, input domain.GenerateRequest, emit func(StreamUpdate) error) (domain.ProviderResponse, error) {
 	if req.Mode == domain.ModeNib {
-		return streamNib(ctx, generator, req, input, emit)
+		toolGen, ok := generator.(toolStreamingGenerator)
+		if !ok {
+			return domain.ProviderResponse{}, domain.ErrDisabled()
+		}
+		return streamNib(ctx, toolGen, req, input, emit)
 	}
 	if req.Mode == domain.ModeDiagram {
 		return streamFlow(ctx, generator, req, input, emit)

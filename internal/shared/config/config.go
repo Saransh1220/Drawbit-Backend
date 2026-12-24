@@ -137,18 +137,26 @@ func (c BillingConfig) validate(appURL string) error {
 
 const (
 	DefaultOpenRouterEndpoint = "https://openrouter.ai/api/v1/chat/completions"
+	DefaultGroqChatEndpoint   = "https://api.groq.com/openai/v1/chat/completions"
+	DefaultGroqAIModel        = "openai/gpt-oss-120b"
+	AIProviderOpenRouter      = "openrouter"
+	AIProviderGroq            = "groq"
 	AIJSONModeSchema          = "json_schema"
 	AIJSONModeObject          = "json_object"
 )
 
-// AIConfig holds settings for server-side OpenRouter AI generation.
+// AIConfig holds settings for server-side AI generation (OpenRouter or Groq).
 type AIConfig struct {
 	Enabled                 bool
 	NibEnabled              bool
+	Provider                string
 	OpenRouterAPIKey        string
 	OpenRouterModel         string
 	OpenRouterJSONMode      string
 	OpenRouterBaseURL       string
+	GroqAPIKey              string
+	GroqModel               string
+	GroqBaseURL             string
 	ReasoningEnabled        bool
 	PerAccountPerMinute     int
 	PerAccountPerHour       int
@@ -161,15 +169,36 @@ type AIConfig struct {
 	ProviderTimeout         time.Duration
 }
 
+// EffectiveProvider returns the normalized active AI provider name.
+func (c AIConfig) EffectiveProvider() string {
+	if strings.EqualFold(strings.TrimSpace(c.Provider), AIProviderGroq) {
+		return AIProviderGroq
+	}
+	return AIProviderOpenRouter
+}
+
 func (c AIConfig) validate() error {
 	if !c.Enabled {
 		return nil
 	}
-	if strings.TrimSpace(c.OpenRouterAPIKey) == "" {
-		return fmt.Errorf("OPENROUTER_API_KEY is required when DRAWBIT_AI_ENABLED is true")
+	provider := strings.ToLower(strings.TrimSpace(c.Provider))
+	if provider != "" && provider != AIProviderOpenRouter && provider != AIProviderGroq {
+		return fmt.Errorf("AI_PROVIDER must be openrouter or groq")
 	}
-	if strings.TrimSpace(c.OpenRouterModel) == "" {
-		return fmt.Errorf("OPENROUTER_MODEL is required when DRAWBIT_AI_ENABLED is true")
+	if provider == AIProviderGroq {
+		if strings.TrimSpace(c.GroqAPIKey) == "" {
+			return fmt.Errorf("GROQ_API_KEY is required when AI_PROVIDER is groq")
+		}
+		if strings.TrimSpace(c.GroqModel) == "" {
+			return fmt.Errorf("GROQ_AI_MODEL is required when AI_PROVIDER is groq")
+		}
+	} else {
+		if strings.TrimSpace(c.OpenRouterAPIKey) == "" {
+			return fmt.Errorf("OPENROUTER_API_KEY is required when DRAWBIT_AI_ENABLED is true")
+		}
+		if strings.TrimSpace(c.OpenRouterModel) == "" {
+			return fmt.Errorf("OPENROUTER_MODEL is required when DRAWBIT_AI_ENABLED is true")
+		}
 	}
 	if c.OpenRouterJSONMode != AIJSONModeSchema && c.OpenRouterJSONMode != AIJSONModeObject {
 		return fmt.Errorf("OPENROUTER_JSON_MODE must be json_schema or json_object")
@@ -321,10 +350,14 @@ func Load() (*Config, error) {
 		AI: AIConfig{
 			Enabled:                 aiEnabled,
 			NibEnabled:              nibEnabled,
+			Provider:                strings.ToLower(strings.TrimSpace(getEnv("AI_PROVIDER", AIProviderOpenRouter))),
 			OpenRouterAPIKey:        strings.TrimSpace(getEnv("OPENROUTER_API_KEY", "")),
 			OpenRouterModel:         strings.TrimSpace(getEnv("OPENROUTER_MODEL", "")),
-			OpenRouterJSONMode:      strings.TrimSpace(getEnv("OPENROUTER_JSON_MODE", AIJSONModeSchema)),
+			OpenRouterJSONMode:      strings.TrimSpace(getEnv("AI_JSON_MODE", getEnv("OPENROUTER_JSON_MODE", AIJSONModeSchema))),
 			OpenRouterBaseURL:       DefaultOpenRouterEndpoint,
+			GroqAPIKey:              strings.TrimSpace(getEnv("GROQ_API_KEY", "")),
+			GroqModel:               strings.TrimSpace(getEnv("GROQ_AI_MODEL", DefaultGroqAIModel)),
+			GroqBaseURL:             DefaultGroqChatEndpoint,
 			ReasoningEnabled:        aiReasoningEnabled,
 			PerAccountPerMinute:     getEnvAsInt("AI_RATE_LIMIT_PER_MINUTE", 6),
 			PerAccountPerHour:       getEnvAsInt("AI_RATE_LIMIT_PER_HOUR", 60),

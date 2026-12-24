@@ -1,10 +1,12 @@
 package domain
 
 import (
-	"encoding/json"
+	"regexp"
 	"strings"
 	"unicode/utf8"
 )
+
+var nibHexColorPattern = regexp.MustCompile(`^#[0-9a-fA-F]{6}$`)
 
 const (
 	ModeNib Mode = "nib"
@@ -16,13 +18,18 @@ const (
 	NibIntentExplain  = "explain"
 	NibIntentEdit     = "edit"
 
-	MaxNibSteps              = 40
-	MaxNibOps                = 20
+	MaxNibSteps              = 80
+	MaxNibOps                = 48
 	MaxNibHistoryTurns       = 6
 	MaxNibHistoryRunes       = 4000
 	MaxNibNotes              = 3
+	MaxNibAvailableNotes     = 10
 	MaxNibNotesRunes         = 4000
 	MaxNibNoteTitleRunes     = 120
+	MaxNibClarifyRunes       = 320
+	MaxNibClarifyOptions     = 4
+	MaxNibClarifyOptRunes    = 80
+	MaxNibToolCalls          = 8
 	MaxNibSections           = 24
 	MaxNibSectionRunes       = 80
 	MaxNibReasonRunes        = 120
@@ -31,6 +38,8 @@ const (
 	MaxNibAliasLength        = 64
 	MaxNibNodeLabelRunes     = 64
 	MaxNibEdgeLabelRunes     = 40
+	MaxNibTitleRunes         = 80
+	MaxNibSubtitleRunes      = 180
 	MaxNibNoteBodyRunes      = 8000
 	MaxNibFocusMarkdownRunes = 900
 )
@@ -46,40 +55,64 @@ type NibNoteInput struct {
 	Text  string `json:"text"`
 }
 
+// NibNoteMeta exposes only note identifiers and titles (never bodies) so Nib can
+// ask before reading an unattached note.
+type NibNoteMeta struct {
+	ID    string `json:"id"`
+	Title string `json:"title"`
+}
+
+type NibClarification struct {
+	Question string   `json:"question"`
+	Options  []string `json:"options,omitempty"`
+}
+
 type NibHistoryTurn struct {
 	Role string `json:"role"`
 	Text string `json:"text"`
 }
 
 type NibStep struct {
-	Kind      string   `json:"kind"`
-	Target    string   `json:"target,omitempty"`
-	Reason    string   `json:"reason,omitempty"`
-	Text      string   `json:"text,omitempty"`
-	Refs      []string `json:"refs,omitempty"`
-	ID        string   `json:"id,omitempty"`
-	Label     string   `json:"label,omitempty"`
-	NodeKind  string   `json:"nodeKind,omitempty"`
-	From      string   `json:"from,omitempty"`
-	To        string   `json:"to,omitempty"`
-	Near      string   `json:"near,omitempty"`
-	Direction string   `json:"direction,omitempty"`
-	Title     string   `json:"title,omitempty"`
-	Markdown  string   `json:"markdown,omitempty"`
+	Kind        string   `json:"kind"`
+	Target      string   `json:"target,omitempty"`
+	Reason      string   `json:"reason,omitempty"`
+	Text        string   `json:"text,omitempty"`
+	Refs        []string `json:"refs,omitempty"`
+	ID          string   `json:"id,omitempty"`
+	Label       string   `json:"label,omitempty"`
+	FillColor   string   `json:"fillColor,omitempty"`
+	StrokeColor string   `json:"strokeColor,omitempty"`
+	TextColor   string   `json:"textColor,omitempty"`
+	NodeKind    string   `json:"nodeKind,omitempty"`
+	Tone        string   `json:"tone,omitempty"`
+	Lane        string   `json:"lane,omitempty"`
+	Role        string   `json:"role,omitempty"`
+	From        string   `json:"from,omitempty"`
+	To          string   `json:"to,omitempty"`
+	Near        string   `json:"near,omitempty"`
+	Direction   string   `json:"direction,omitempty"`
+	Title       string   `json:"title,omitempty"`
+	Markdown    string   `json:"markdown,omitempty"`
 }
 
 type NibOperation struct {
-	Kind      string `json:"kind"`
-	ID        string `json:"id,omitempty"`
-	Target    string `json:"target,omitempty"`
-	Label     string `json:"label,omitempty"`
-	NodeKind  string `json:"nodeKind,omitempty"`
-	From      string `json:"from"`
-	To        string `json:"to"`
-	Near      string `json:"near"`
-	Direction string `json:"direction,omitempty"`
-	Title     string `json:"title,omitempty"`
-	Markdown  string `json:"markdown,omitempty"`
+	Kind        string `json:"kind"`
+	ID          string `json:"id,omitempty"`
+	Target      string `json:"target,omitempty"`
+	Label       string `json:"label,omitempty"`
+	FillColor   string `json:"fillColor,omitempty"`
+	StrokeColor string `json:"strokeColor,omitempty"`
+	TextColor   string `json:"textColor,omitempty"`
+	NodeKind    string `json:"nodeKind,omitempty"`
+	Tone        string `json:"tone,omitempty"`
+	Lane        string `json:"lane,omitempty"`
+	Role        string `json:"role,omitempty"`
+	From        string `json:"from"`
+	To          string `json:"to"`
+	Near        string `json:"near"`
+	Direction   string `json:"direction,omitempty"`
+	Title       string `json:"title,omitempty"`
+	Markdown    string `json:"markdown,omitempty"`
 }
 
 type NibSuggestedNote struct {
@@ -89,11 +122,15 @@ type NibSuggestedNote struct {
 
 type NibResult struct {
 	Version       int               `json:"version"`
+	Title         string            `json:"title,omitempty"`
+	Subtitle      string            `json:"subtitle,omitempty"`
+	Mermaid       string            `json:"mermaid,omitempty"`
 	Steps         []NibStep         `json:"steps"`
 	Answer        string            `json:"answer"`
 	Coverage      string            `json:"coverage,omitempty"`
 	Ops           []NibOperation    `json:"ops"`
 	SuggestedNote *NibSuggestedNote `json:"suggestedNote,omitempty"`
+	Clarification *NibClarification `json:"clarification,omitempty"`
 }
 
 type NibFocusWire struct {
@@ -106,6 +143,8 @@ type NibNodeWire struct {
 	ID       string `json:"id"`
 	Label    string `json:"label"`
 	NodeKind string `json:"nodeKind,omitempty"`
+	Tone     string `json:"tone,omitempty"`
+	Lane     string `json:"lane,omitempty"`
 }
 
 type NibEdgeWire struct {
@@ -113,11 +152,19 @@ type NibEdgeWire struct {
 	From  string `json:"from"`
 	To    string `json:"to"`
 	Label string `json:"label,omitempty"`
+	Role  string `json:"role,omitempty"`
 }
 
 type NibEditWire struct {
 	Target string `json:"target"`
 	Label  string `json:"label"`
+}
+
+type NibStyleWire struct {
+	Target      string `json:"target"`
+	FillColor   string `json:"fillColor,omitempty"`
+	StrokeColor string `json:"strokeColor,omitempty"`
+	TextColor   string `json:"textColor,omitempty"`
 }
 
 type NibMoveWire struct {
@@ -132,24 +179,6 @@ type NibRewireWire struct {
 	To     string `json:"to"`
 }
 
-type NibNoteWire struct {
-	Title    string `json:"title,omitempty"`
-	Markdown string `json:"markdown"`
-}
-
-type NibWirePayload struct {
-	Steps    []NibStep       `json:"steps,omitempty"`
-	Focus    []NibFocusWire  `json:"focus,omitempty"`
-	Nodes    []NibNodeWire   `json:"nodes,omitempty"`
-	Edges    []NibEdgeWire   `json:"edges,omitempty"`
-	Edits    []NibEditWire   `json:"edits,omitempty"`
-	Moves    []NibMoveWire   `json:"moves,omitempty"`
-	Rewires  []NibRewireWire `json:"rewires,omitempty"`
-	Answer   string          `json:"answer,omitempty"`
-	Note     *NibNoteWire    `json:"note,omitempty"`
-	Coverage string          `json:"coverage,omitempty"`
-}
-
 func HasNibOnlyFields(req GenerateRequest) bool {
 	return req.NibVersion != 0 ||
 		req.NibScope != "" ||
@@ -157,6 +186,7 @@ func HasNibOnlyFields(req GenerateRequest) bool {
 		req.NibContext != nil ||
 		len(req.NibHistory) > 0 ||
 		len(req.NibNotes) > 0 ||
+		len(req.NibAvailableNotes) > 0 ||
 		req.CanvasID != ""
 }
 
@@ -311,30 +341,55 @@ func validateNibRequest(req GenerateRequest) (GenerateRequest, error) {
 		cleanHistory = append(cleanHistory, NibHistoryTurn{Role: h.Role, Text: text})
 	}
 
+	if len(req.NibAvailableNotes) > MaxNibAvailableNotes {
+		return GenerateRequest{}, ErrInvalidRequest("nibAvailableNotes may contain at most 10 items.")
+	}
+	cleanAvailableNotes := make([]NibNoteMeta, 0, len(req.NibAvailableNotes))
+	seenAvail := make(map[string]bool, len(req.NibAvailableNotes))
+	for _, n := range req.NibAvailableNotes {
+		id := strings.TrimSpace(n.ID)
+		title := strings.TrimSpace(n.Title)
+		if id == "" || len(id) > MaxNodeIDLength || seenAvail[id] {
+			continue
+		}
+		if utf8.RuneCountInString(title) > MaxNibNoteTitleRunes {
+			title = string([]rune(title)[:MaxNibNoteTitleRunes])
+		}
+		if hasUnsafeText(title) || strings.ContainsAny(title, "<>\r\n\t") {
+			continue
+		}
+		seenAvail[id] = true
+		cleanAvailableNotes = append(cleanAvailableNotes, NibNoteMeta{ID: id, Title: title})
+	}
+
 	req.Nodes = cleanNodes
 	req.Edges = cleanEdges
 	req.SelectedNodeIDs = cleanSelected
 	req.NibNotes = cleanNotes
+	req.NibAvailableNotes = cleanAvailableNotes
 	req.NibHistory = cleanHistory
 	return req, nil
 }
 
 // NibAliasState tracks known existing and proposed aliases while validating steps in order.
 type NibAliasState struct {
-	Existing      map[string]bool
-	Proposed      map[string]bool
-	EdgeIDs       map[string]bool
-	ExistingEdges map[string]bool
-	Movable       map[string]bool
-	Mutated       map[string]bool
-	OpCount       int
+	Existing       map[string]bool
+	ExistingLabels map[string]string
+	Proposed       map[string]bool
+	EdgeIDs        map[string]bool
+	ExistingEdges  map[string]bool
+	Movable        map[string]bool
+	Mutated        map[string]bool
+	OpCount        int
 }
 
 func NewNibAliasState(req GenerateRequest) *NibAliasState {
 	existing := make(map[string]bool, len(req.Nodes))
+	existingLabels := make(map[string]string, len(req.Nodes))
 	movable := make(map[string]bool, len(req.Nodes))
 	for _, n := range req.Nodes {
 		existing[n.ID] = true
+		existingLabels[n.ID] = strings.TrimSpace(n.Label)
 		movable[n.ID] = n.Type != "frame" && !n.Locked
 	}
 	existingEdges := make(map[string]bool, len(req.Edges))
@@ -344,12 +399,13 @@ func NewNibAliasState(req GenerateRequest) *NibAliasState {
 		}
 	}
 	return &NibAliasState{
-		Existing:      existing,
-		Proposed:      make(map[string]bool),
-		EdgeIDs:       make(map[string]bool),
-		ExistingEdges: existingEdges,
-		Movable:       movable,
-		Mutated:       make(map[string]bool),
+		Existing:       existing,
+		ExistingLabels: existingLabels,
+		Proposed:       make(map[string]bool),
+		EdgeIDs:        make(map[string]bool),
+		ExistingEdges:  existingEdges,
+		Movable:        movable,
+		Mutated:        make(map[string]bool),
 	}
 }
 
@@ -417,10 +473,12 @@ func ValidateNibStep(raw NibStep, state *NibAliasState) (NibStep, *NibOperation,
 		if nodeKind != "step" && nodeKind != "decision" && nodeKind != "terminal" {
 			return invalid("Nib proposed an unsupported node kind.")
 		}
+		tone := normalizeNibTone(raw.Tone)
+		lane := normalizeNibLane(raw.Lane)
 		state.Proposed[id] = true
 		state.OpCount++
-		step := NibStep{Kind: "node", ID: id, Label: label, NodeKind: nodeKind}
-		op := &NibOperation{Kind: "node", ID: id, Label: label, NodeKind: nodeKind}
+		step := NibStep{Kind: "node", ID: id, Label: label, NodeKind: nodeKind, Tone: tone, Lane: lane}
+		op := &NibOperation{Kind: "node", ID: id, Label: label, NodeKind: nodeKind, Tone: tone, Lane: lane}
 		return step, op, nil
 
 	case "edge":
@@ -440,10 +498,11 @@ func ValidateNibStep(raw NibStep, state *NibAliasState) (NibStep, *NibOperation,
 		if utf8.RuneCountInString(label) > MaxNibEdgeLabelRunes || strings.ContainsAny(label, "<>\r\n\t") || hasUnsafeText(label) {
 			return invalid("Nib proposed an invalid connection label.")
 		}
+		role := normalizeNibRole(raw.Role)
 		state.EdgeIDs[id] = true
 		state.OpCount++
-		step := NibStep{Kind: "edge", ID: id, From: from, To: to, Label: label}
-		op := &NibOperation{Kind: "edge", ID: id, From: from, To: to, Label: label}
+		step := NibStep{Kind: "edge", ID: id, From: from, To: to, Label: label, Role: role}
+		op := &NibOperation{Kind: "edge", ID: id, From: from, To: to, Label: label, Role: role}
 		return step, op, nil
 
 	case "edit_label":
@@ -463,10 +522,37 @@ func ValidateNibStep(raw NibStep, state *NibAliasState) (NibStep, *NibOperation,
 		op := &NibOperation{Kind: "edit_label", Target: target, Label: label}
 		return step, op, nil
 
+	case "edit_style":
+		if state.OpCount >= MaxNibOps {
+			return invalid("Nib returned too many proposed changes.")
+		}
+		target := strings.TrimSpace(raw.Target)
+		if target == "" || !state.Movable[target] {
+			return invalid("Nib proposed a style edit for an unknown or locked object.")
+		}
+		styleKey := "style:" + target
+		if state.Mutated[styleKey] {
+			return invalid("Nib repeated a style edit on the same shape.")
+		}
+		fill, okFill := normalizeNibHexColor(raw.FillColor)
+		stroke, okStroke := normalizeNibHexColor(raw.StrokeColor)
+		textColor, okText := normalizeNibHexColor(raw.TextColor)
+		if !okFill || !okStroke || !okText || (fill == "" && stroke == "" && textColor == "") {
+			return invalid("Nib proposed an invalid color edit.")
+		}
+		state.Mutated[styleKey] = true
+		state.OpCount++
+		step := NibStep{Kind: "edit_style", Target: target, FillColor: fill, StrokeColor: stroke, TextColor: textColor}
+		op := &NibOperation{Kind: "edit_style", Target: target, FillColor: fill, StrokeColor: stroke, TextColor: textColor}
+		return step, op, nil
+
 	case "move_node", "rewire_edge":
 		target := strings.TrimSpace(raw.Target)
-		if state.OpCount >= MaxNibOps || state.Mutated[target] {
-			return invalid("Nib proposed too many changes or repeated a geometry edit.")
+		if state.OpCount >= MaxNibOps {
+			return invalid("Nib proposed too many changes for one turn. Try expanding a smaller section.")
+		}
+		if state.Mutated[target] {
+			return invalid("Nib repeated an edit on the same shape or connection.")
 		}
 		step := NibStep{Kind: kind, Target: target}
 		op := &NibOperation{Kind: kind, Target: target}
@@ -481,9 +567,14 @@ func ValidateNibStep(raw NibStep, state *NibAliasState) (NibStep, *NibOperation,
 			op.Near, op.Direction = near, direction
 		} else {
 			from, to := strings.TrimSpace(raw.From), strings.TrimSpace(raw.To)
-			if !state.ExistingEdges[target] || (from != "" && (!state.IsKnownAlias(from) || from == to)) ||
-				(to != "" && !state.IsKnownAlias(to)) {
-				return invalid("Nib proposed an unsupported connection change.")
+			if !state.ExistingEdges[target] {
+				return invalid("Nib referenced a connection that does not exist or cannot be rewired.")
+			}
+			if (from != "" && !state.IsKnownAlias(from)) || (to != "" && !state.IsKnownAlias(to)) {
+				return invalid("Nib proposed a connection change pointing to an unknown step.")
+			}
+			if from != "" && from == to {
+				return invalid("Nib tried to connect a step to itself.")
 			}
 			step.From, step.To = from, to
 			op.From, op.To = from, to
@@ -517,100 +608,50 @@ func ValidateNibStep(raw NibStep, state *NibAliasState) (NibStep, *NibOperation,
 	}
 }
 
-func CompleteNibResult(req GenerateRequest, rawContent string) (*NibResult, error) {
-	invalid := ErrProviderInvalidOutput("Nib did not return a valid structured response.")
-	trimmed := strings.TrimSpace(rawContent)
-	if !json.Valid([]byte(trimmed)) {
-		return nil, invalid
+func SanitizeNibBannerText(value string, maxRunes int) string {
+	trimmed := strings.TrimSpace(value)
+	if trimmed == "" || utf8.RuneCountInString(trimmed) > maxRunes || strings.ContainsAny(trimmed, "<>\r\n\t") || hasUnsafeText(trimmed) {
+		return ""
 	}
-	decoder := json.NewDecoder(strings.NewReader(trimmed))
-	decoder.DisallowUnknownFields()
-	var wire NibWirePayload
-	if err := decoder.Decode(&wire); err != nil {
-		return nil, invalid
+	return trimmed
+}
+
+func normalizeNibTone(raw string) string {
+	switch strings.TrimSpace(raw) {
+	case "success", "error", "neutral":
+		return strings.TrimSpace(raw)
+	default:
+		return ""
 	}
+}
 
-	// Build normalized steps regardless of whether the provider returned the
-	// typed top-level object (focus/nodes/edges/edits/answer/note) or legacy steps[].
-	rawSteps := wire.Steps
-	if len(rawSteps) == 0 {
-		for _, n := range wire.Nodes {
-			rawSteps = append(rawSteps, NibStep{Kind: "node", ID: n.ID, Label: n.Label, NodeKind: n.NodeKind})
-		}
-		for _, e := range wire.Edges {
-			rawSteps = append(rawSteps, NibStep{Kind: "edge", ID: e.ID, From: e.From, To: e.To, Label: e.Label})
-		}
-		for _, ed := range wire.Edits {
-			rawSteps = append(rawSteps, NibStep{Kind: "edit_label", Target: ed.Target, Label: ed.Label})
-		}
-		for _, move := range wire.Moves {
-			rawSteps = append(rawSteps, NibStep{Kind: "move_node", Target: move.Target, Near: move.Near, Direction: move.Direction})
-		}
-		for _, edge := range wire.Rewires {
-			rawSteps = append(rawSteps, NibStep{Kind: "rewire_edge", Target: edge.Target, From: edge.From, To: edge.To})
-		}
-		for _, f := range wire.Focus {
-			rawSteps = append(rawSteps, NibStep{Kind: "focus", Target: f.Target, Reason: f.Reason, Markdown: f.Markdown})
-		}
-		if strings.TrimSpace(wire.Answer) != "" {
-			rawSteps = append(rawSteps, NibStep{Kind: "explain", Text: wire.Answer})
-		}
-		if wire.Note != nil && strings.TrimSpace(wire.Note.Markdown) != "" {
-			rawSteps = append(rawSteps, NibStep{Kind: "note", Title: wire.Note.Title, Markdown: wire.Note.Markdown})
-		}
+func normalizeNibLane(raw string) string {
+	switch strings.TrimSpace(raw) {
+	case "above", "main", "below":
+		return strings.TrimSpace(raw)
+	default:
+		return ""
 	}
+}
 
-	if len(rawSteps) == 0 || len(rawSteps) > MaxNibSteps {
-		return nil, ErrProviderInvalidOutput("Nib returned an empty or oversized response.")
+func normalizeNibRole(raw string) string {
+	switch strings.TrimSpace(raw) {
+	case "primary", "error", "retry":
+		return strings.TrimSpace(raw)
+	default:
+		return ""
 	}
+}
 
-	state := NewNibAliasState(req)
-	steps := make([]NibStep, 0, len(rawSteps))
-	ops := make([]NibOperation, 0)
-	var answerParts []string
-	var suggestedNote *NibSuggestedNote
-
-	for _, rawStep := range rawSteps {
-		if req.NibIntent == NibIntentExplain && rawStep.Kind != "focus" && rawStep.Kind != "explain" && rawStep.Kind != "note" {
-			continue
-		}
-		cleanStep, op, err := ValidateNibStep(rawStep, state)
-		if err != nil {
-			return nil, err
-		}
-		if cleanStep.Kind == "" {
-			continue
-		}
-		steps = append(steps, cleanStep)
-		if cleanStep.Kind == "explain" {
-			answerParts = append(answerParts, cleanStep.Text)
-		}
-		if op != nil {
-			ops = append(ops, *op)
-			if op.Kind == "note" {
-				suggestedNote = &NibSuggestedNote{Title: op.Title, Markdown: op.Markdown}
-			}
-		}
+func normalizeNibHexColor(raw string) (string, bool) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return "", true
 	}
-
-	coverage := strings.TrimSpace(wire.Coverage)
-	if utf8.RuneCountInString(coverage) > MaxNibCoverageRunes || hasUnsafeText(coverage) {
-		coverage = ""
+	if !nibHexColorPattern.MatchString(trimmed) {
+		return "", false
 	}
-
-	answer := strings.Join(answerParts, "\n\n")
-	if answer == "" && len(ops) == 0 {
-		return nil, ErrProviderInvalidOutput("Nib did not return an explanation or sketch proposal.")
-	}
-
-	return &NibResult{
-		Version:       NibProtocolVersion,
-		Steps:         steps,
-		Answer:        answer,
-		Coverage:      coverage,
-		Ops:           ops,
-		SuggestedNote: suggestedNote,
-	}, nil
+	return strings.ToLower(trimmed), true
 }
 
 func hasUnsafeText(value string) bool {

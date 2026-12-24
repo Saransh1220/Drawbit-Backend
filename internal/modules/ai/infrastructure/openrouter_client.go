@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"strings"
@@ -13,9 +14,10 @@ import (
 	"github.com/drawbit/backend/internal/shared/config"
 )
 
-// OpenRouterClient calls OpenRouter's non-streaming chat completions API using
-// server-owned endpoint, credentials, model, and JSON output configuration.
+// OpenRouterClient calls OpenRouter or Groq's OpenAI-compatible chat completions API
+// using server-owned endpoint, credentials, model, and JSON output configuration.
 type OpenRouterClient struct {
+	provider         string
 	endpoint         string
 	apiKey           string
 	model            string
@@ -44,8 +46,21 @@ func WithEndpoint(endpoint string) OpenRouterOption {
 }
 
 func NewOpenRouterClient(cfg config.AIConfig, opts ...OpenRouterOption) *OpenRouterClient {
+	provider := cfg.EffectiveProvider()
 	baseURL := cfg.OpenRouterBaseURL
-	if baseURL == "" {
+	apiKey := cfg.OpenRouterAPIKey
+	model := cfg.OpenRouterModel
+	if provider == config.AIProviderGroq {
+		baseURL = cfg.GroqBaseURL
+		if baseURL == "" {
+			baseURL = config.DefaultGroqChatEndpoint
+		}
+		apiKey = cfg.GroqAPIKey
+		model = cfg.GroqModel
+		if model == "" {
+			model = config.DefaultGroqAIModel
+		}
+	} else if baseURL == "" {
 		baseURL = config.DefaultOpenRouterEndpoint
 	}
 	jsonMode := cfg.OpenRouterJSONMode
@@ -53,9 +68,10 @@ func NewOpenRouterClient(cfg config.AIConfig, opts ...OpenRouterOption) *OpenRou
 		jsonMode = config.AIJSONModeSchema
 	}
 	client := &OpenRouterClient{
+		provider:         provider,
 		endpoint:         baseURL,
-		apiKey:           cfg.OpenRouterAPIKey,
-		model:            cfg.OpenRouterModel,
+		apiKey:           apiKey,
+		model:            model,
 		jsonMode:         jsonMode,
 		reasoningEnabled: cfg.ReasoningEnabled,
 		httpClient: &http.Client{
@@ -77,14 +93,33 @@ func NewOpenRouterClient(cfg config.AIConfig, opts ...OpenRouterOption) *OpenRou
 }
 
 type openRouterPayload struct {
-	Model          string              `json:"model"`
-	Messages       []openRouterMessage `json:"messages"`
-	MaxTokens      int                 `json:"max_tokens"`
-	Temperature    float64             `json:"temperature"`
-	Stream         bool                `json:"stream"`
-	ResponseFormat map[string]any      `json:"response_format,omitempty"`
-	Provider       map[string]any      `json:"provider,omitempty"`
-	Reasoning      map[string]any      `json:"reasoning,omitempty"`
+	Model               string              `json:"model"`
+	Messages            []openRouterMessage `json:"messages"`
+	MaxTokens           int                 `json:"max_tokens,omitempty"`
+	MaxCompletionTokens int                 `json:"max_completion_tokens,omitempty"`
+	Temperature         float64             `json:"temperature"`
+	Stream              bool                `json:"stream"`
+	ResponseFormat      map[string]any      `json:"response_format,omitempty"`
+	Tools               []openRouterToolDef `json:"tools,omitempty"`
+	ToolChoice          string              `json:"tool_choice,omitempty"`
+	ParallelToolCalls   *bool               `json:"parallel_tool_calls,omitempty"`
+	Provider            map[string]any      `json:"provider,omitempty"`
+	Reasoning           map[string]any      `json:"reasoning,omitempty"`
+	ReasoningEffort     string              `json:"reasoning_effort,omitempty"`
+	ReasoningFormat     string              `json:"reasoning_format,omitempty"`
+	IncludeReasoning    *bool               `json:"include_reasoning,omitempty"`
+}
+
+type openRouterToolDef struct {
+	Type     string             `json:"type"`
+	Function openRouterFunction `json:"function"`
+}
+
+type openRouterFunction struct {
+	Name        string         `json:"name"`
+	Description string         `json:"description"`
+	Strict      bool           `json:"strict,omitempty"`
+	Parameters  map[string]any `json:"parameters"`
 }
 
 type openRouterMessage struct {
@@ -107,50 +142,109 @@ type openRouterResponse struct {
 }
 
 func (c *OpenRouterClient) Generate(ctx context.Context, req domain.ProviderRequest) (domain.ProviderResponse, error) {
-	return c.request(ctx, req, nil)
+	return c.request(ctx, req, nil, nil)
 }
 
 func (c *OpenRouterClient) Stream(ctx context.Context, req domain.ProviderRequest, emit func(string) error) (domain.ProviderResponse, error) {
-	return c.request(ctx, req, emit)
+	return c.request(ctx, req, emit, nil)
 }
 
-func (c *OpenRouterClient) request(ctx context.Context, req domain.ProviderRequest, emit func(string) error) (domain.ProviderResponse, error) {
-	responseFormat := map[string]any{"type": "json_object"}
+func (c *OpenRouterClient) StreamTools(ctx context.Context, req domain.ProviderRequest, emit func(domain.ProviderStreamEvent) error) (domain.ProviderResponse, error) {
+	return c.request(ctx, req, nil, emit)
+}
+
+func (c *OpenRouterClient) request(ctx context.Context, req domain.ProviderRequest, emit func(string) error, emitEvent func(domain.ProviderStreamEvent) error) (domain.ProviderResponse, error) {
+	isStream := emit != nil || emitEvent != nil
+	isGroq := c.provider == config.AIProviderGroq
+	isGroqGPTOSS := isGroq && strings.HasPrefix(c.model, "openai/gpt-oss-")
+	isGroqQwen := isGroq && strings.HasPrefix(c.model, "qwen/")
+	hasTools := len(req.Tools) > 0
+
+	var responseFormat map[string]any
 	var providerPrefs map[string]any
-	if c.jsonMode == config.AIJSONModeSchema && req.JSONSchema != nil && req.SchemaName != "" {
-		responseFormat = map[string]any{
-			"type": "json_schema",
-			"json_schema": map[string]any{
-				"name":   req.SchemaName,
-				"strict": true,
-				"schema": req.JSONSchema,
-			},
+	var toolDefs []openRouterToolDef
+	var toolChoice string
+	var parallelTools *bool
+
+	if hasTools {
+		toolDefs = make([]openRouterToolDef, 0, len(req.Tools))
+		for _, t := range req.Tools {
+			toolDefs = append(toolDefs, openRouterToolDef{
+				Type: "function",
+				Function: openRouterFunction{
+					Name:        t.Name,
+					Description: t.Description,
+					Strict:      !isGroq || isGroqGPTOSS,
+					Parameters:  t.Parameters,
+				},
+			})
 		}
-		providerPrefs = map[string]any{"require_parameters": true}
+		toolChoice = req.ToolChoice
+		if toolChoice == "" {
+			toolChoice = "auto"
+		}
+		allowParallel := !isGroqGPTOSS
+		parallelTools = &allowParallel
+		if !isGroq {
+			providerPrefs = map[string]any{"require_parameters": true}
+		}
+	} else {
+		responseFormat = map[string]any{"type": "json_object"}
+		if c.jsonMode == config.AIJSONModeSchema && req.JSONSchema != nil && req.SchemaName != "" {
+			strict := true
+			if isGroq {
+				strict = isGroqGPTOSS
+			} else {
+				providerPrefs = map[string]any{"require_parameters": true}
+			}
+			responseFormat = map[string]any{
+				"type": "json_schema",
+				"json_schema": map[string]any{
+					"name":   req.SchemaName,
+					"strict": strict,
+					"schema": req.JSONSchema,
+				},
+			}
+		}
+		if req.PlainText {
+			responseFormat, providerPrefs = nil, nil
+		}
 	}
 
-	if req.PlainText {
-		responseFormat, providerPrefs = nil, nil
-	}
-	var reasoning map[string]any
-	if !c.reasoningEnabled {
-		// Prevent thinking-capable models from spending latency and output budget on hidden reasoning.
-		reasoning = map[string]any{"enabled": false, "exclude": true}
-	}
-
-	bodyBytes, err := json.Marshal(openRouterPayload{
+	payload := openRouterPayload{
 		Model: c.model,
 		Messages: []openRouterMessage{
 			{Role: "system", Content: req.SystemPrompt},
 			{Role: "user", Content: req.UserPrompt},
 		},
-		MaxTokens:      req.MaxTokens,
-		Temperature:    0.2,
-		Stream:         emit != nil,
-		ResponseFormat: responseFormat,
-		Provider:       providerPrefs,
-		Reasoning:      reasoning,
-	})
+		Temperature:       0.2,
+		Stream:            isStream,
+		ResponseFormat:    responseFormat,
+		Tools:             toolDefs,
+		ToolChoice:        toolChoice,
+		ParallelToolCalls: parallelTools,
+		Provider:          providerPrefs,
+	}
+	if isGroq {
+		payload.MaxCompletionTokens = req.MaxTokens
+		if isGroqGPTOSS {
+			// Low effort keeps responses fast (~1.5-3s) and within Groq free-tier TPM limits.
+			includeReasoning := false
+			payload.ReasoningEffort = "low"
+			payload.IncludeReasoning = &includeReasoning
+		} else if isGroqQwen && (hasTools || responseFormat != nil) {
+			// Qwen rejects raw <think> tags when tools or JSON mode are active.
+			payload.ReasoningFormat = "parsed"
+		}
+	} else {
+		payload.MaxTokens = req.MaxTokens
+		if !c.reasoningEnabled {
+			// Prevent thinking-capable models from spending latency and output budget on hidden reasoning.
+			payload.Reasoning = map[string]any{"enabled": false, "exclude": true}
+		}
+	}
+
+	bodyBytes, err := json.Marshal(payload)
 	if err != nil {
 		return domain.ProviderResponse{}, domain.ErrProviderError()
 	}
@@ -163,7 +257,7 @@ func (c *OpenRouterClient) request(ctx context.Context, req domain.ProviderReque
 	httpReq.Header.Set("Content-Type", "application/json")
 	httpReq.Header.Set("Accept", "application/json")
 
-	if emit != nil {
+	if isStream {
 		httpReq.Header.Set("Accept", "text/event-stream")
 	}
 	resp, err := c.httpClient.Do(httpReq)
@@ -178,8 +272,13 @@ func (c *OpenRouterClient) request(ctx context.Context, req domain.ProviderReque
 	}
 	defer resp.Body.Close()
 
-	if emit != nil && resp.StatusCode == http.StatusOK {
-		result, err := readOpenRouterStream(resp.Body, emit)
+	if isStream && resp.StatusCode == http.StatusOK {
+		var result domain.ProviderResponse
+		if emitEvent != nil {
+			result, err = readChatStream(resp.Body, emitEvent)
+		} else {
+			result, err = readOpenRouterStream(resp.Body, emit)
+		}
 		if ctx.Err() != nil {
 			return domain.ProviderResponse{}, ctx.Err()
 		}
@@ -214,10 +313,10 @@ func (c *OpenRouterClient) request(ctx context.Context, req domain.ProviderReque
 	case resp.StatusCode == http.StatusRequestTimeout || resp.StatusCode == http.StatusGatewayTimeout:
 		return domain.ProviderResponse{}, &domain.ProviderError{AppErr: domain.ErrTimeout(), StatusCode: resp.StatusCode}
 	case resp.StatusCode >= 300:
-		return domain.ProviderResponse{}, &domain.ProviderError{AppErr: domain.ErrProviderError(), StatusCode: resp.StatusCode}
+		return domain.ProviderResponse{}, &domain.ProviderError{AppErr: domain.ErrProviderError(), StatusCode: resp.StatusCode, Reason: fmt.Sprintf("http_%d", resp.StatusCode)}
 	}
 
-	if emit != nil {
+	if isStream {
 		return domain.ProviderResponse{}, domain.ErrProviderError()
 	}
 

@@ -57,6 +57,7 @@ func (h *Handler) capabilities(w http.ResponseWriter, _ *http.Request) {
 		AIEnabled:  h.service.Enabled(),
 		STTEnabled: h.transcribeService.Enabled(),
 		NibEnabled: h.service.NibEnabled(),
+		AIProvider: h.service.ProviderName(),
 	})
 }
 
@@ -240,8 +241,8 @@ func writeRetryAfter(w http.ResponseWriter, d time.Duration) {
 
 func (h *Handler) runStream(w http.ResponseWriter, r *http.Request, userID string, req domain.GenerateRequest) {
 	controller := http.NewResponseController(w)
-	if req.DetailedNote {
-		_ = controller.SetWriteDeadline(time.Now().Add(50 * time.Second))
+	if req.DetailedNote || req.Mode == domain.ModeNib {
+		_ = controller.SetWriteDeadline(time.Now().Add(55 * time.Second))
 	}
 	sequence := 0
 	send := func(kind string, value any) error {
@@ -263,10 +264,14 @@ func (h *Handler) runStream(w http.ResponseWriter, r *http.Request, userID strin
 		switch update.Event {
 		case "status":
 			return send("status", map[string]string{"code": update.Status})
+		case "meta":
+			return send("meta", update.Meta)
 		case "focus":
 			return send("focus", update.Focus)
 		case "explanation":
 			return send("explanation", update.Explanation)
+		case "clarification":
+			return send("clarification", update.Clarification)
 		case "preview":
 			return send("preview", map[string]any{"op": update.Op})
 		default:
@@ -282,7 +287,7 @@ func (h *Handler) runStream(w http.ResponseWriter, r *http.Request, userID strin
 		} else {
 			failure := response.ErrorPayload{Code: domain.CodeProviderError, Message: "AI couldn’t finish this request. Try again."}
 			var appErr *appErrors.AppError
-			if errors.As(err, &appErr) && (appErr.Code == domain.CodeProviderInvalid || appErr.Code == domain.CodeTimeout) {
+			if errors.As(err, &appErr) && (appErr.Code == domain.CodeProviderInvalid || appErr.Code == domain.CodeTimeout || appErr.Code == domain.CodeProviderQuota) {
 				failure.Code = appErr.Code
 				failure.Message = appErr.Message
 			}

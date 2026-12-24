@@ -65,7 +65,7 @@ var (
 		"image":             true,
 	}
 	hexColorPattern      = regexp.MustCompile(`^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$`)
-	mermaidHeaderPattern = regexp.MustCompile(`(?i)^(flowchart(\s+(TD|TB|BT|LR|RL))?|graph(\s+(TD|TB|BT|LR|RL))?|sequenceDiagram)\s*;?$`)
+	mermaidHeaderPattern = regexp.MustCompile(`(?i)^(flowchart(\s+(TD|TB|BT|LR|RL))?|graph(\s+(TD|TB|BT|LR|RL))?|sequenceDiagram|erDiagram|classDiagram|stateDiagram(-v2)?)\s*;?$`)
 	mermaidEdgePattern   = regexp.MustCompile(`-->|---|-\.->|-\.-|==>|===|->>|-->>|->|-->|~~>`)
 	mermaidNodeIDPattern = regexp.MustCompile(`^([A-Za-z0-9_:-]+)[\[\(\{>/\\]`)
 	htmlTagPattern       = regexp.MustCompile(`(?i)<\s*/?\s*(script|iframe|object|embed|svg|img|style|link|meta|form|input|a|div|span|body|html)\b`)
@@ -343,7 +343,7 @@ func ValidateMermaid(source string) (string, error) {
 		lines = append(lines, l)
 	}
 	if len(lines) < 2 || !mermaidHeaderPattern.MatchString(lines[0]) {
-		return "", ErrProviderInvalidOutput("The AI Mermaid diagram must start with flowchart, graph, or sequenceDiagram.")
+		return "", ErrProviderInvalidOutput("The AI Mermaid diagram must start with flowchart, graph, sequenceDiagram, erDiagram, classDiagram, or stateDiagram.")
 	}
 	// Strip optional trailing semicolon from header for maximum converter compatibility.
 	lines[0] = strings.TrimSpace(strings.TrimSuffix(lines[0], ";"))

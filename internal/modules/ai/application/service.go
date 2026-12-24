@@ -90,6 +90,13 @@ func (s *Service) NibEnabled() bool {
 	return s.Enabled() && s.cfg.NibEnabled
 }
 
+func (s *Service) ProviderName() string {
+	if !s.Enabled() {
+		return ""
+	}
+	return s.cfg.EffectiveProvider()
+}
+
 func (s *Service) Generate(ctx context.Context, userID string, rawReq domain.GenerateRequest) (GenerateOutcome, error) {
 	if rawReq.Mode == domain.ModeNib {
 		return GenerateOutcome{}, domain.ErrInvalidRequest("Nib mode requires the streaming endpoint.")
@@ -134,11 +141,23 @@ func (s *Service) generate(ctx context.Context, userID string, rawReq domain.Gen
 			providerTimeout = 35 * time.Second
 		}
 	}
+	if rawReq.Mode == domain.ModeNib {
+		if requestDeadline < 48*time.Second {
+			requestDeadline = 48 * time.Second
+		}
+		if providerTimeout < 40*time.Second {
+			providerTimeout = 40 * time.Second
+		}
+	}
 	deadlineCtx, cancelDeadline := context.WithTimeout(ctx, requestDeadline)
 	defer cancelDeadline()
 
 	streamer, streamSupported := s.generator.(streamingGenerator)
-	if emit != nil && !streamSupported {
+	if emit != nil && req.Mode == domain.ModeNib {
+		if _, ok := s.generator.(toolStreamingGenerator); !ok {
+			return GenerateOutcome{}, domain.ErrDisabled()
+		}
+	} else if emit != nil && !streamSupported {
 		return GenerateOutcome{}, domain.ErrDisabled()
 	}
 	fp := req.Fingerprint()
@@ -211,7 +230,7 @@ func (s *Service) generate(ctx context.Context, userID string, rawReq domain.Gen
 	var validated domain.GenerateResponse
 	if emit != nil && req.Mode == domain.ModeNib {
 		validated.RequestID = req.RequestID
-		validated.Nib, err = domain.CompleteNibResult(req, providerResp.Content)
+		validated.Nib, err = domain.CompleteNibToolTurn(req, providerResp.Content, providerResp.ToolCalls)
 	} else if emit != nil && req.Mode == domain.ModeDiagram {
 		validated.RequestID = req.RequestID
 		validated.Flow, err = completeFlow(providerResp.Content)
@@ -275,7 +294,19 @@ func (s *Service) maxTokensForMode(mode domain.Mode) int {
 	switch mode {
 	case domain.ModeSketch:
 		return s.cfg.MaxOutputTokensSketch
-	case domain.ModeNodeDocs, domain.ModeNib:
+	case domain.ModeNodeDocs:
+		return s.cfg.MaxOutputTokensNodeDocs
+	case domain.ModeNib:
+		if s.cfg.EffectiveProvider() == config.AIProviderGroq {
+			if s.cfg.MaxOutputTokensNodeDocs < 4096 {
+				return 4096
+			}
+			return s.cfg.MaxOutputTokensNodeDocs
+		}
+		// Reasoning-enabled OpenRouter models share max_tokens between hidden thinking and JSON output.
+		if s.cfg.ReasoningEnabled && s.cfg.MaxOutputTokensNodeDocs < 8192 {
+			return 8192
+		}
 		return s.cfg.MaxOutputTokensNodeDocs
 	default:
 		return s.cfg.MaxOutputTokensDiagram

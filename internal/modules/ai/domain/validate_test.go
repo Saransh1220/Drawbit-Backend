@@ -96,6 +96,15 @@ func TestValidateMermaidRejectsUnsafeContent(t *testing.T) {
 	if _, err := ValidateMermaid(seq); err != nil {
 		t.Fatalf("expected valid sequence diagram: %v", err)
 	}
+	for _, sample := range []string{
+		"erDiagram\nUSER ||--o{ ORDER : places\nUSER {\n  uuid id PK\n  string email\n}",
+		"classDiagram\nclass Order {\n  +string id\n  +submit()\n}",
+		"stateDiagram-v2\n[*] --> Draft\nDraft --> Submitted",
+	} {
+		if _, err := ValidateMermaid(sample); err != nil {
+			t.Fatalf("expected valid mermaid sample %q: %v", sample, err)
+		}
+	}
 	escapedAndSemicolon := `flowchart lr;\nA[Client] --> B[Webhook]`
 	got, err := ValidateMermaid(escapedAndSemicolon)
 	if err != nil || !strings.HasPrefix(got, "flowchart lr\n") {
