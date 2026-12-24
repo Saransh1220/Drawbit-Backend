@@ -17,7 +17,9 @@ Clean modular monolith backend for **Drawbit** (formerly FluxDraw), written in G
 drawbit-backend/
 ├── cmd/
 │   ├── server/                  # HTTP, WebSocket & SSE server entrypoint
-│   └── migrate/                 # Database migration CLI tool
+│   ├── migrate/                 # Database migration CLI tool
+│   ├── admin/                   # Admin entitlement CLI (grant/revoke/list)
+│   └── catalog/                 # Architecture component pack CLI (validate/export/sync)
 ├── internal/
 │   ├── gateway/                 # Routing, server lifecycle & global middlewares
 │   │   └── middleware/          # Auth, CORS, Rate Limiting, Logging, Recovery
@@ -27,6 +29,7 @@ drawbit-backend/
 │   │   ├── workspace/           # Workspaces, folders, members, invites, activity
 │   │   ├── collaboration/       # WebSockets room hub & Redis Pub/Sub presence/cursors
 │   │   ├── billing/             # Dodo Payments checkout, portal, HMAC-SHA256 webhooks
+│   │   ├── architecture/        # Versioned component catalog API & Git pack sync
 │   │   ├── feedback/            # Feedback reports & S3 presigned uploads
 │   │   └── ai/                  # OpenRouter adapter, validators, credit settlement, Redis limits
 │   └── shared/                  # Config, PostgreSQL, Redis, S3/MinIO, AES-256-GCM crypto
@@ -256,3 +259,39 @@ canvas or a new canvas is a separate operation.
 
 For Redis integration tests, point `DRAWBIT_TEST_REDIS_URL` at a disposable
 Redis instance in addition to the migrated PostgreSQL test database.
+
+## Admin bootstrap and architecture component catalog
+
+Never seed credentials in SQL migrations. To grant admin access to the first
+real, non-anonymous account in an environment:
+
+1. Register or sign in with that account first (e.g., via Google OAuth in production).
+2. Either set `BOOTSTRAP_ADMIN_EMAIL=<email>` for one server restart (warns and skips
+   if the account does not exist yet; refuses anonymous accounts) and unset it afterward,
+   or run:
+
+```sh
+go run ./cmd/admin grant -email you@example.com
+go run ./cmd/admin list
+go run ./cmd/admin revoke -email you@example.com
+```
+
+Architecture icons live in `architecture_components` and immutable
+`architecture_component_revisions` under `/api/v1/architecture/components`:
+
+- `GET /architecture/components` (public, `ETag`; `?include=strokes`, `?includeDeprecated=true`)
+- `GET /architecture/components/bundle?refs=redis-cache@1,postgresql@2` (public, max 64 refs)
+- `GET /architecture/components/{slug}` and `/{slug}/revisions/{revision}` (public; revisions immutable)
+- `POST /architecture/components`, `POST /{slug}/revisions`, `PATCH /{slug}` (admin Bearer JWT + live DB check)
+
+Author built-in components locally in the app UI, then export them to Git and
+sync idempotently into staging/production after `migrate up`:
+
+```sh
+go run ./cmd/catalog export -dir catalog/components
+go run ./cmd/catalog validate -dir catalog/components
+go run ./cmd/catalog sync -dir catalog/components
+```
+
+`sync` runs with `-strict=true` by default so CI/deploys fail if a checked-in
+revision hash conflicts with an already-published database revision.

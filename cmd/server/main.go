@@ -7,7 +7,9 @@ import (
 
 	"github.com/drawbit/backend/internal/gateway"
 	"github.com/drawbit/backend/internal/modules/ai"
+	"github.com/drawbit/backend/internal/modules/architecture"
 	"github.com/drawbit/backend/internal/modules/auth"
+	authInfra "github.com/drawbit/backend/internal/modules/auth/infrastructure"
 	"github.com/drawbit/backend/internal/modules/billing"
 	"github.com/drawbit/backend/internal/modules/canvas"
 	canvasHTTP "github.com/drawbit/backend/internal/modules/canvas/interfaces"
@@ -58,6 +60,20 @@ func main() {
 
 	// 5. Initialize Modules (Modular Monolith)
 	authModule := auth.NewModule(dbPool, cfg, logger)
+	if cfg.Auth.BootstrapAdminEmail != "" {
+		userRepo := authInfra.NewPostgresUserRepository(dbPool)
+		found, isAnon, err := userRepo.SetAdminByEmail(ctx, cfg.Auth.BootstrapAdminEmail, true)
+		if err != nil {
+			logger.Error("Failed to run BOOTSTRAP_ADMIN_EMAIL check", "error", err)
+		} else if !found {
+			logger.Warn("BOOTSTRAP_ADMIN_EMAIL user is not registered yet; skipping until next restart after signup")
+		} else if isAnon {
+			logger.Warn("BOOTSTRAP_ADMIN_EMAIL matched an anonymous account; refusing to promote")
+		} else {
+			logger.Info("Verified admin entitlement for BOOTSTRAP_ADMIN_EMAIL; unset this variable after initial bootstrap")
+		}
+	}
+	architectureModule := architecture.NewModule(dbPool)
 	canvasModule, err := canvas.NewModule(dbPool, cfg.Crypto, logger)
 	if err != nil {
 		logger.Error("Failed to configure cloud canvases", "error", err)
@@ -88,15 +104,16 @@ func main() {
 	go canvasModule.RunStudioCleanup(checkpointContext)
 	go canvasModule.RunAssetCleanup(checkpointContext)
 	router := gateway.NewRouter(gateway.RouterDeps{
-		Config:          cfg,
-		Logger:          logger,
-		DBPool:          dbPool,
-		RedisClient:     redisClient,
-		AuthModule:      authModule,
-		BillingHandler:  billing.NewModule(dbPool, cfg),
-		CanvasModule:    canvasModule,
-		WorkspaceModule: workspace.NewModule(dbPool),
-		AIModule:        aiModule,
+		Config:             cfg,
+		Logger:             logger,
+		DBPool:             dbPool,
+		RedisClient:        redisClient,
+		AuthModule:         authModule,
+		BillingHandler:     billing.NewModule(dbPool, cfg),
+		ArchitectureModule: architectureModule,
+		CanvasModule:       canvasModule,
+		WorkspaceModule:    workspace.NewModule(dbPool),
+		AIModule:           aiModule,
 	})
 
 	// 7. Start HTTP Server

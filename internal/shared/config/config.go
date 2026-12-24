@@ -3,6 +3,7 @@ package config
 import (
 	"encoding/base64"
 	"fmt"
+	"net/mail"
 	"net/url"
 	"os"
 	"strconv"
@@ -46,11 +47,12 @@ type RedisConfig struct {
 }
 
 type AuthConfig struct {
-	JWTSecret       string
-	JWTIssuer       string
-	AccessTokenTTL  time.Duration
-	RefreshTokenTTL time.Duration
-	GoogleClientID  string
+	JWTSecret           string
+	JWTIssuer           string
+	AccessTokenTTL      time.Duration
+	RefreshTokenTTL     time.Duration
+	GoogleClientID      string
+	BootstrapAdminEmail string
 }
 
 // StorageConfig holds credentials for Cloudflare R2 (S3-compatible API).
@@ -319,11 +321,12 @@ func Load() (*Config, error) {
 			URL: getEnv("REDIS_URL", "redis://localhost:6379/0"),
 		},
 		Auth: AuthConfig{
-			JWTSecret:       getEnv("JWT_SECRET", "dev-jwt-secret-drawbit-super-secure-change-in-prod"),
-			JWTIssuer:       getEnv("JWT_ISSUER", "drawbit-backend"),
-			AccessTokenTTL:  getEnvAsDuration("ACCESS_TOKEN_TTL", 15*time.Minute),
-			RefreshTokenTTL: getEnvAsDuration("REFRESH_TOKEN_TTL", 30*24*time.Hour),
-			GoogleClientID:  strings.TrimSpace(getEnv("GOOGLE_CLIENT_ID", "")),
+			JWTSecret:           getEnv("JWT_SECRET", "dev-jwt-secret-drawbit-super-secure-change-in-prod"),
+			JWTIssuer:           getEnv("JWT_ISSUER", "drawbit-backend"),
+			AccessTokenTTL:      getEnvAsDuration("ACCESS_TOKEN_TTL", 15*time.Minute),
+			RefreshTokenTTL:     getEnvAsDuration("REFRESH_TOKEN_TTL", 30*24*time.Hour),
+			GoogleClientID:      strings.TrimSpace(getEnv("GOOGLE_CLIENT_ID", "")),
+			BootstrapAdminEmail: strings.ToLower(strings.TrimSpace(getEnv("BOOTSTRAP_ADMIN_EMAIL", ""))),
 		},
 		Storage: StorageConfig{
 			Endpoint:        getEnv("R2_ENDPOINT", ""),
@@ -390,6 +393,12 @@ func Load() (*Config, error) {
 
 	if cfg.Server.Env == "production" && cfg.Auth.GoogleClientID == "" {
 		return nil, fmt.Errorf("GOOGLE_CLIENT_ID is required in production")
+	}
+	if cfg.Auth.BootstrapAdminEmail != "" {
+		parsed, err := mail.ParseAddress(cfg.Auth.BootstrapAdminEmail)
+		if err != nil || strings.ToLower(parsed.Address) != cfg.Auth.BootstrapAdminEmail {
+			return nil, fmt.Errorf("BOOTSTRAP_ADMIN_EMAIL must be a valid bare email address")
+		}
 	}
 
 	if err := cfg.Billing.validate(cfg.Server.AppURL); err != nil {

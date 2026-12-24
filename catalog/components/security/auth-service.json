@@ -1,0 +1,96 @@
+{
+  "slug": "auth-service",
+  "label": "Auth Service",
+  "description": "Identity, OAuth & security",
+  "category": "Security",
+  "provider": "security",
+  "kind": "node",
+  "keywords": [
+    "auth",
+    "oauth",
+    "jwt",
+    "security",
+    "shield",
+    "iam",
+    "identity",
+    "login",
+    "sso"
+  ],
+  "aliases": [
+    "auth",
+    "iam",
+    "shield"
+  ],
+  "defaultWidth": 160,
+  "defaultHeight": 124,
+  "status": "active",
+  "featured": true,
+  "revisions": [
+    {
+      "revision": 1,
+      "contentHash": "ee83cd0f0a837519e278c10dc29afdf2ed193df21eaa98c840895da2177aaf3e",
+      "strokes": [
+        [
+          [
+            50,
+            10.1
+          ],
+          [
+            73.9,
+            17.7
+          ],
+          [
+            73,
+            35.2
+          ],
+          [
+            68.1,
+            49.3
+          ],
+          [
+            58.9,
+            60.1
+          ],
+          [
+            49.7,
+            65.9
+          ],
+          [
+            40.8,
+            59.8
+          ],
+          [
+            32.1,
+            48.8
+          ],
+          [
+            26.9,
+            35.1
+          ],
+          [
+            26.3,
+            17.9
+          ],
+          [
+            50,
+            10.1
+          ]
+        ],
+        [
+          [
+            39,
+            39
+          ],
+          [
+            47,
+            47
+          ],
+          [
+            62,
+            30
+          ]
+        ]
+      ]
+    }
+  ]
+}

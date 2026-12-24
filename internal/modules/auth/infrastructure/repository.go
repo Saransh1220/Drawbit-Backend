@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/drawbit/backend/internal/modules/auth/domain"
 	"github.com/jackc/pgx/v5"
@@ -192,6 +193,62 @@ func (r *PostgresUserRepository) FindOrCreateGoogleUser(ctx context.Context, pro
 		return findBySubject()
 	}
 	return user, err
+}
+
+// SetAdminByEmail updates is_admin for an existing non-anonymous user matching email (case-insensitive).
+func (r *PostgresUserRepository) SetAdminByEmail(ctx context.Context, email string, isAdmin bool) (bool, bool, error) {
+	normalized := strings.ToLower(strings.TrimSpace(email))
+	if normalized == "" {
+		return false, false, nil
+	}
+	var id string
+	var isAnonymous bool
+	err := r.pool.QueryRow(ctx, `
+		SELECT id, is_anonymous FROM users
+		WHERE LOWER(email) = $1
+		ORDER BY is_anonymous ASC, created_at ASC
+		LIMIT 1
+	`, normalized).Scan(&id, &isAnonymous)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, false, nil
+	}
+	if err != nil {
+		return false, false, fmt.Errorf("lookup user for admin change: %w", err)
+	}
+	if isAnonymous {
+		return true, true, nil
+	}
+	_, err = r.pool.Exec(ctx, `
+		UPDATE users SET is_admin = $2, updated_at = now()
+		WHERE id = $1 AND NOT is_anonymous
+	`, id, isAdmin)
+	if err != nil {
+		return true, false, fmt.Errorf("update user admin flag: %w", err)
+	}
+	return true, false, nil
+}
+
+// ListAdmins returns all non-anonymous users with is_admin = true.
+func (r *PostgresUserRepository) ListAdmins(ctx context.Context) ([]*domain.User, error) {
+	rows, err := r.pool.Query(ctx, fmt.Sprintf(`
+		SELECT %s FROM users
+		WHERE is_admin = TRUE AND NOT is_anonymous
+		ORDER BY email ASC, created_at ASC
+	`, userColumns))
+	if err != nil {
+		return nil, fmt.Errorf("list admin users: %w", err)
+	}
+	defer rows.Close()
+
+	var admins []*domain.User
+	for rows.Next() {
+		u, err := r.scanUser(rows)
+		if err != nil {
+			return nil, err
+		}
+		admins = append(admins, u)
+	}
+	return admins, rows.Err()
 }
 
 // PostgresRefreshTokenRepository implements domain.RefreshTokenRepository using pgxpool.

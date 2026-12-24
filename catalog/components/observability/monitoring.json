@@ -1,0 +1,133 @@
+{
+  "slug": "monitoring",
+  "label": "Monitoring",
+  "description": "Metrics, alerts & telemetry",
+  "category": "Observability",
+  "provider": "observability",
+  "kind": "node",
+  "keywords": [
+    "monitoring",
+    "metrics",
+    "grafana",
+    "prometheus",
+    "observability",
+    "alerts",
+    "logs"
+  ],
+  "aliases": [
+    "telemetry",
+    "observability"
+  ],
+  "defaultWidth": 160,
+  "defaultHeight": 124,
+  "status": "active",
+  "featured": false,
+  "revisions": [
+    {
+      "revision": 1,
+      "contentHash": "e3be9b44d3da29b2643e167294642154965c18e2d47b915ae120cfccdc85fc5f",
+      "strokes": [
+        [
+          [
+            20.1,
+            13.9
+          ],
+          [
+            50.1,
+            13.7
+          ],
+          [
+            79.7,
+            14.3
+          ],
+          [
+            84.7,
+            15.1
+          ],
+          [
+            85.7,
+            19.8
+          ],
+          [
+            86.5,
+            38.2
+          ],
+          [
+            86.1,
+            56
+          ],
+          [
+            84.7,
+            60.4
+          ],
+          [
+            79.9,
+            62.2
+          ],
+          [
+            49.8,
+            62.2
+          ],
+          [
+            19.7,
+            62.1
+          ],
+          [
+            15.7,
+            60.2
+          ],
+          [
+            13.8,
+            56.2
+          ],
+          [
+            13.6,
+            37.9
+          ],
+          [
+            14.4,
+            19.9
+          ],
+          [
+            15.5,
+            15.1
+          ],
+          [
+            20.1,
+            13.9
+          ]
+        ],
+        [
+          [
+            22,
+            41.1
+          ],
+          [
+            34.1,
+            41
+          ],
+          [
+            40.2,
+            26.8
+          ],
+          [
+            46.8,
+            49.9
+          ],
+          [
+            55.2,
+            21.9
+          ],
+          [
+            61.8,
+            40.8
+          ],
+          [
+            77.9,
+            41
+          ]
+        ]
+      ]
+    }
+  ]
+}

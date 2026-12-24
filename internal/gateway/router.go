@@ -23,15 +23,16 @@ import (
 
 // RouterDeps encapsulates all runtime dependencies needed to construct the HTTP router.
 type RouterDeps struct {
-	Config          *config.Config
-	Logger          *slog.Logger
-	DBPool          *pgxpool.Pool
-	RedisClient     *redis.Client
-	AuthModule      *auth.Module
-	BillingHandler  *interfaces.Handler
-	CanvasModule    *canvas.Module
-	WorkspaceModule *workspaceHTTP.Handler
-	AIModule        *ai.Module
+	Config             *config.Config
+	Logger             *slog.Logger
+	DBPool             *pgxpool.Pool
+	RedisClient        *redis.Client
+	AuthModule         *auth.Module
+	BillingHandler     *interfaces.Handler
+	ArchitectureModule *architecture.Module
+	CanvasModule       *canvas.Module
+	WorkspaceModule    *workspaceHTTP.Handler
+	AIModule           *ai.Module
 }
 
 // NewRouter builds and configures the root Chi HTTP router with all middlewares and routes.
@@ -89,8 +90,8 @@ func NewRouter(deps RouterDeps) http.Handler {
 		deps.AuthModule.RegisterRoutes(v1, authMiddleware.RequireAuth)
 		deps.BillingHandler.RegisterRoutes(v1, authMiddleware.RequireAuth)
 
-		if deps.DBPool != nil {
-			architecture.Register(v1, deps.DBPool, authMiddleware.RequireAuth)
+		if deps.ArchitectureModule != nil {
+			deps.ArchitectureModule.RegisterRoutes(v1, authMiddleware.RequireAuth)
 		}
 		if deps.CanvasModule != nil {
 			deps.CanvasModule.RegisterRoutes(v1, authMiddleware.RequireAuth, deps.Config.CORS.AllowedOrigins)

@@ -13,6 +13,12 @@ type UserRepository interface {
 	UpsertByEmail(ctx context.Context, user *User) error
 }
 
+// AdminRepository manages admin entitlement checks and updates for non-anonymous accounts.
+type AdminRepository interface {
+	SetAdminByEmail(ctx context.Context, email string, isAdmin bool) (found bool, isAnonymous bool, err error)
+	ListAdmins(ctx context.Context) ([]*User, error)
+}
+
 // RefreshTokenRepository defines the persistence contract for RefreshToken entities.
 type RefreshTokenRepository interface {
 	Create(ctx context.Context, token *RefreshToken) error
