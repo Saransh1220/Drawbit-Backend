@@ -228,9 +228,9 @@ func (c *OpenRouterClient) request(ctx context.Context, req domain.ProviderReque
 	if isGroq {
 		payload.MaxCompletionTokens = req.MaxTokens
 		if isGroqGPTOSS {
-			// Low effort keeps responses fast (~1.5-3s) and within Groq free-tier TPM limits.
+			// Medium effort avoids rushed topology mistakes (like chaining fan-out services) while staying fast.
 			includeReasoning := false
-			payload.ReasoningEffort = "low"
+			payload.ReasoningEffort = "medium"
 			payload.IncludeReasoning = &includeReasoning
 		} else if isGroqQwen && (hasTools || responseFormat != nil) {
 			// Qwen rejects raw <think> tags when tools or JSON mode are active.

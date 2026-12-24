@@ -100,8 +100,8 @@ func TestOpenRouterClientSuccessAndCompatibilityModes(t *testing.T) {
 	if seenBody["max_tokens"] != nil || seenBody["provider"] != nil || seenBody["reasoning"] != nil {
 		t.Fatalf("groq payload must omit OpenRouter-specific fields: %+v", seenBody)
 	}
-	if seenBody["reasoning_effort"] != "low" || seenBody["include_reasoning"] != false {
-		t.Fatalf("expected low reasoning effort and excluded reasoning for gpt-oss: %+v", seenBody)
+	if seenBody["reasoning_effort"] != "medium" || seenBody["include_reasoning"] != false {
+		t.Fatalf("expected medium reasoning effort and excluded reasoning for gpt-oss: %+v", seenBody)
 	}
 	rf, _ := seenBody["response_format"].(map[string]any)
 	js, _ := rf["json_schema"].(map[string]any)

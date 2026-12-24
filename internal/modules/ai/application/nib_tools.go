@@ -92,7 +92,7 @@ func nibToolRegistry(req domain.GenerateRequest) []NibToolSpec {
 		{
 			Def: domain.ToolDef{
 				Name:        domain.ToolCreateDiagram,
-				Description: "Draw a new architecture diagram, flowchart, or workflow on the canvas using clean orthogonal layout. Prefer this automatically when the user asks how a multi-step system or process works. Include 9-16 rich nodes with decisions, parallel paths, control/data planes, and failure/retry branches (never a flat linear chain). Use terminal only for 1-2 start/end endpoints.",
+				Description: "Draw a new architecture diagram, flowchart, or workflow with clean orthogonal layout. Model exact call topology and trust boundaries: when one gateway, facade, or hub calls multiple internal services, fan out directly from that hub (hub -> S1, hub -> S2, ...) — NEVER chain independent services sequentially (S1 -> S2 -> ...). Never invent frameworks or products the user did not mention. Include 9-18 concise nodes with decisions, parallel paths, and error/retry branches where relevant; use terminal only for 1-2 start/end endpoints.",
 				Parameters: map[string]any{
 					"type":                 "object",
 					"additionalProperties": false,
@@ -308,6 +308,7 @@ func buildNibSystemPrompt(req domain.GenerateRequest) string {
 		"Use the provided tools directly whenever drawing, editing, recoloring, renaming, expanding, explaining existing nodes, drafting a note, or asking a quick clarifying question — never claim you cannot draw diagrams, and never fake style edits inside labels.",
 		"For conceptual questions that do not need a diagram or canvas edit, answer directly in concise plain text (no tools, no HTML).",
 		"When the user asks how a multi-step system, architecture, workflow, protocol, or schema works, proactively draw it with create_diagram or create_mermaid_diagram even if they do not explicitly say 'draw'.",
+		"Topology accuracy: preserve exact caller-to-callee edges and private/public boundaries — draw parallel fan-out arrows from a facade/gateway/hub to each internal service, never chain independent services sequentially, and never invent frameworks or technologies the user did not mention.",
 		"For existing-canvas actions, describe proposed changes as a draft ready for preview rather than claiming they are already saved.",
 		"If availableNotes lists an unattached note that seems relevant and notes is empty, use ask_clarification to ask whether to include it (offer an option naming the note).",
 		"Color contrast: on dark theme use rich muted fills with light text (#f8fafc); on light theme use soft pastel fills with dark text (#1e293b).",
