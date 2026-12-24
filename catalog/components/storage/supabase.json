@@ -1,0 +1,141 @@
+{
+  "slug": "supabase",
+  "label": "Supabase",
+  "description": "Open-source Postgres platform & BaaS",
+  "category": "Storage",
+  "provider": "database",
+  "kind": "node",
+  "keywords": [
+    "supabase",
+    "postgres",
+    "baas",
+    "auth",
+    "realtime",
+    "database"
+  ],
+  "aliases": [
+    "baas"
+  ],
+  "defaultWidth": 160,
+  "defaultHeight": 124,
+  "status": "active",
+  "featured": true,
+  "revisions": [
+    {
+      "revision": 1,
+      "contentHash": "eaa96f6d92187ca87446896371de7e4d0ff925d5e94df7c7554ec8084065ba28",
+      "strokes": [
+        [
+          [
+            49.8,
+            10.6
+          ],
+          [
+            49.1,
+            8.8
+          ],
+          [
+            47.5,
+            8
+          ],
+          [
+            45.8,
+            8.3
+          ],
+          [
+            45.1,
+            9
+          ],
+          [
+            21.9,
+            38.1
+          ],
+          [
+            21,
+            39.7
+          ],
+          [
+            20.7,
+            41.3
+          ],
+          [
+            21.7,
+            44.4
+          ],
+          [
+            22.8,
+            45.6
+          ],
+          [
+            24.2,
+            46.4
+          ],
+          [
+            26,
+            46.6
+          ],
+          [
+            50,
+            46.6
+          ],
+          [
+            50.3,
+            65.4
+          ],
+          [
+            50.9,
+            67.2
+          ],
+          [
+            52.5,
+            68
+          ],
+          [
+            53.3,
+            68
+          ],
+          [
+            54.9,
+            67
+          ],
+          [
+            78.1,
+            37.9
+          ],
+          [
+            79,
+            36.3
+          ],
+          [
+            79.3,
+            34.7
+          ],
+          [
+            78.3,
+            31.6
+          ],
+          [
+            77.2,
+            30.4
+          ],
+          [
+            75.8,
+            29.6
+          ],
+          [
+            74,
+            29.4
+          ],
+          [
+            49.9,
+            29.4
+          ],
+          [
+            49.8,
+            10.6
+          ]
+        ]
+      ]
+    }
+  ]
+}

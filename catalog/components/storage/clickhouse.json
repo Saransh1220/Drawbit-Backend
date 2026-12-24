@@ -1,0 +1,142 @@
+{
+  "slug": "clickhouse",
+  "label": "ClickHouse",
+  "description": "Fast columnar OLAP analytics DB",
+  "category": "Storage",
+  "provider": "database",
+  "kind": "node",
+  "keywords": [
+    "clickhouse",
+    "olap",
+    "columnar",
+    "analytics",
+    "sql",
+    "realtime",
+    "database"
+  ],
+  "aliases": [
+    "olap"
+  ],
+  "defaultWidth": 160,
+  "defaultHeight": 124,
+  "status": "active",
+  "featured": true,
+  "revisions": [
+    {
+      "revision": 1,
+      "contentHash": "89409f2eadd2502ccfd22295698d29cfafaa20aa0fd7a777bb1d9b0cbb765766",
+      "strokes": [
+        [
+          [
+            74.5,
+            32.7
+          ],
+          [
+            81.5,
+            32.7
+          ],
+          [
+            81.5,
+            43.3
+          ],
+          [
+            74.5,
+            43.3
+          ],
+          [
+            74.5,
+            32.7
+          ]
+        ],
+        [
+          [
+            60.5,
+            10
+          ],
+          [
+            67.5,
+            10
+          ],
+          [
+            67.5,
+            66
+          ],
+          [
+            60.5,
+            66
+          ],
+          [
+            60.5,
+            10
+          ]
+        ],
+        [
+          [
+            46.5,
+            10
+          ],
+          [
+            53.5,
+            10
+          ],
+          [
+            53.5,
+            66
+          ],
+          [
+            46.5,
+            66
+          ],
+          [
+            46.5,
+            10
+          ]
+        ],
+        [
+          [
+            18.5,
+            66
+          ],
+          [
+            18.5,
+            10
+          ],
+          [
+            25.5,
+            10
+          ],
+          [
+            25.5,
+            66
+          ],
+          [
+            18.5,
+            66
+          ]
+        ],
+        [
+          [
+            32.5,
+            10
+          ],
+          [
+            39.5,
+            10
+          ],
+          [
+            39.5,
+            66
+          ],
+          [
+            32.5,
+            66
+          ],
+          [
+            32.5,
+            10
+          ]
+        ]
+      ]
+    }
+  ]
+}
