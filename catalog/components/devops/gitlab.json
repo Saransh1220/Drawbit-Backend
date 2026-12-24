@@ -1,0 +1,125 @@
+{
+  "slug": "gitlab",
+  "label": "GitLab",
+  "description": "GitLab repo & CI pipelines",
+  "category": "DevOps",
+  "provider": "devops",
+  "kind": "node",
+  "keywords": [
+    "gitlab",
+    "git",
+    "repo",
+    "ci",
+    "devops",
+    "tanuki"
+  ],
+  "aliases": [
+    "tanuki"
+  ],
+  "defaultWidth": 160,
+  "defaultHeight": 124,
+  "status": "active",
+  "featured": false,
+  "revisions": [
+    {
+      "revision": 1,
+      "contentHash": "1e8cdfe71cf8121de41bdf52f2dca788cf491993d25b27de12eba429e5c450d4",
+      "strokes": [
+        [
+          [
+            50,
+            65.5
+          ],
+          [
+            16,
+            40.5
+          ],
+          [
+            25,
+            10.5
+          ],
+          [
+            37,
+            32.5
+          ],
+          [
+            63,
+            32.5
+          ],
+          [
+            75,
+            10.5
+          ],
+          [
+            84,
+            40.5
+          ],
+          [
+            50,
+            65.5
+          ]
+        ],
+        [
+          [
+            37,
+            32.5
+          ],
+          [
+            50,
+            65.5
+          ]
+        ],
+        [
+          [
+            63,
+            32.5
+          ],
+          [
+            50,
+            65.5
+          ]
+        ],
+        [
+          [
+            16,
+            40.5
+          ],
+          [
+            37,
+            32.5
+          ]
+        ],
+        [
+          [
+            84,
+            40.5
+          ],
+          [
+            63,
+            32.5
+          ]
+        ],
+        [
+          [
+            25,
+            10.5
+          ],
+          [
+            50,
+            65.5
+          ]
+        ],
+        [
+          [
+            75,
+            10.5
+          ],
+          [
+            50,
+            65.5
+          ]
+        ]
+      ]
+    }
+  ]
+}

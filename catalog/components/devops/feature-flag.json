@@ -1,0 +1,91 @@
+{
+  "slug": "feature-flag",
+  "label": "Feature Flag",
+  "description": "LaunchDarkly, A/B tests & rollouts",
+  "category": "DevOps",
+  "provider": "devops",
+  "kind": "node",
+  "keywords": [
+    "feature flag",
+    "launchdarkly",
+    "flag",
+    "rollout",
+    "ab test",
+    "canary",
+    "toggle"
+  ],
+  "aliases": [
+    "launchdarkly",
+    "canary"
+  ],
+  "defaultWidth": 160,
+  "defaultHeight": 124,
+  "status": "active",
+  "featured": false,
+  "revisions": [
+    {
+      "revision": 1,
+      "contentHash": "5341ece5237b27b613616505fb7b94e4b646c67e21a923585e91f19c289e4347",
+      "strokes": [
+        [
+          [
+            29,
+            10
+          ],
+          [
+            28.9,
+            66
+          ]
+        ],
+        [
+          [
+            20,
+            66
+          ],
+          [
+            38,
+            66
+          ]
+        ],
+        [
+          [
+            28.9,
+            14
+          ],
+          [
+            48.2,
+            10.9
+          ],
+          [
+            61.8,
+            17.9
+          ],
+          [
+            78.8,
+            13.9
+          ],
+          [
+            79.2,
+            40
+          ],
+          [
+            61.9,
+            43.8
+          ],
+          [
+            47.8,
+            37.1
+          ],
+          [
+            29,
+            40
+          ],
+          [
+            28.9,
+            14
+          ]
+        ]
+      ]
+    }
+  ]
+}

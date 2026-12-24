@@ -1,0 +1,112 @@
+{
+  "slug": "llm-model",
+  "label": "LLM / AI",
+  "description": "Foundation model or AI API",
+  "category": "Cloud",
+  "provider": "generic",
+  "kind": "node",
+  "keywords": [
+    "ai",
+    "llm",
+    "gpt",
+    "gemini",
+    "claude",
+    "openai",
+    "model",
+    "sparkle"
+  ],
+  "aliases": [
+    "openai",
+    "gemini",
+    "claude",
+    "ai"
+  ],
+  "defaultWidth": 160,
+  "defaultHeight": 124,
+  "status": "active",
+  "featured": true,
+  "revisions": [
+    {
+      "revision": 1,
+      "contentHash": "148cd90bc9d0190bdbc2ac7405fd6000b061147bea7401e912ec2de14d2db4b7",
+      "strokes": [
+        [
+          [
+            48,
+            12
+          ],
+          [
+            54.1,
+            32
+          ],
+          [
+            73.8,
+            38.2
+          ],
+          [
+            53.9,
+            43.9
+          ],
+          [
+            47.9,
+            63.9
+          ],
+          [
+            42,
+            44.2
+          ],
+          [
+            22.1,
+            37.9
+          ],
+          [
+            41.9,
+            32
+          ],
+          [
+            48,
+            12
+          ]
+        ],
+        [
+          [
+            74,
+            14
+          ],
+          [
+            76.5,
+            20.1
+          ],
+          [
+            82.5,
+            22.4
+          ],
+          [
+            76.6,
+            25.1
+          ],
+          [
+            74.1,
+            31
+          ],
+          [
+            71.5,
+            24.9
+          ],
+          [
+            65.5,
+            22.6
+          ],
+          [
+            71.5,
+            20
+          ],
+          [
+            74,
+            14
+          ]
+        ]
+      ]
+    }
+  ]
+}

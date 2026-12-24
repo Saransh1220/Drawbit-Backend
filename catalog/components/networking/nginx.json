@@ -1,0 +1,79 @@
+{
+  "slug": "nginx",
+  "label": "NGINX",
+  "description": "NGINX web server & proxy",
+  "category": "Networking",
+  "provider": "networking",
+  "kind": "node",
+  "keywords": [
+    "nginx",
+    "proxy",
+    "web server",
+    "ingress",
+    "load balancer",
+    "http"
+  ],
+  "aliases": [
+    "web server"
+  ],
+  "defaultWidth": 160,
+  "defaultHeight": 124,
+  "status": "active",
+  "featured": true,
+  "revisions": [
+    {
+      "revision": 1,
+      "contentHash": "6b975c5ca5ccd41f3574bc8f1077f57deb5a8e9ed579b1c5e516737f5918cdad",
+      "strokes": [
+        [
+          [
+            50,
+            11.1
+          ],
+          [
+            74,
+            24.7
+          ],
+          [
+            74.4,
+            51.4
+          ],
+          [
+            49.8,
+            65
+          ],
+          [
+            25.9,
+            51.4
+          ],
+          [
+            25.8,
+            24.4
+          ],
+          [
+            50,
+            11.1
+          ]
+        ],
+        [
+          [
+            38,
+            51
+          ],
+          [
+            37.8,
+            24.8
+          ],
+          [
+            62.2,
+            50.9
+          ],
+          [
+            62.1,
+            25
+          ]
+        ]
+      ]
+    }
+  ]
+}

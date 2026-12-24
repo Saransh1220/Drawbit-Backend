@@ -1,0 +1,150 @@
+{
+  "slug": "cache-layer",
+  "label": "Cache",
+  "description": "Generic cache or Memcached layer",
+  "category": "Storage",
+  "provider": "database",
+  "kind": "node",
+  "keywords": [
+    "cache",
+    "memcached",
+    "cdn cache",
+    "lru",
+    "in-memory",
+    "ttl"
+  ],
+  "aliases": [
+    "memcached",
+    "lru"
+  ],
+  "defaultWidth": 160,
+  "defaultHeight": 124,
+  "status": "active",
+  "featured": false,
+  "revisions": [
+    {
+      "revision": 1,
+      "contentHash": "ec5906bf1d272d9bd723c1db1476804ffba737a810bdd0639c7357919455c3d4",
+      "strokes": [
+        [
+          [
+            26,
+            17.9
+          ],
+          [
+            50,
+            18
+          ],
+          [
+            74.2,
+            17.8
+          ],
+          [
+            82.9,
+            21.1
+          ],
+          [
+            86.2,
+            30.1
+          ],
+          [
+            86.2,
+            38.1
+          ],
+          [
+            86,
+            46.2
+          ],
+          [
+            83.2,
+            55.2
+          ],
+          [
+            74.2,
+            57.9
+          ],
+          [
+            49.8,
+            58.2
+          ],
+          [
+            26,
+            58.2
+          ],
+          [
+            16.8,
+            55
+          ],
+          [
+            14.1,
+            46.3
+          ],
+          [
+            14.1,
+            38.2
+          ],
+          [
+            13.9,
+            30.1
+          ],
+          [
+            17.2,
+            20.7
+          ],
+          [
+            26,
+            17.9
+          ]
+        ],
+        [
+          [
+            29.9,
+            29
+          ],
+          [
+            42.8,
+            38.2
+          ],
+          [
+            30,
+            47
+          ]
+        ],
+        [
+          [
+            46,
+            29
+          ],
+          [
+            58.8,
+            37.9
+          ],
+          [
+            46.1,
+            47
+          ]
+        ],
+        [
+          [
+            65,
+            34
+          ],
+          [
+            75,
+            34
+          ]
+        ],
+        [
+          [
+            65,
+            42
+          ],
+          [
+            75,
+            42
+          ]
+        ]
+      ]
+    }
+  ]
+}

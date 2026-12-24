@@ -1,0 +1,160 @@
+{
+  "slug": "mcp-server",
+  "label": "MCP Server",
+  "description": "Model Context Protocol tool server",
+  "category": "Infrastructure",
+  "provider": "generic",
+  "kind": "node",
+  "keywords": [
+    "mcp",
+    "tool",
+    "plugin",
+    "protocol",
+    "connector",
+    "ai"
+  ],
+  "aliases": [
+    "plugin",
+    "connector"
+  ],
+  "defaultWidth": 160,
+  "defaultHeight": 124,
+  "status": "active",
+  "featured": false,
+  "revisions": [
+    {
+      "revision": 1,
+      "contentHash": "690a3543e57722824932c3879b14d846a8a576ad4b99a53bb6c31591e20c5ae0",
+      "strokes": [
+        [
+          [
+            44,
+            22
+          ],
+          [
+            54.8,
+            21.9
+          ],
+          [
+            66,
+            22
+          ],
+          [
+            70.4,
+            23.2
+          ],
+          [
+            71.9,
+            27.9
+          ],
+          [
+            72,
+            37.9
+          ],
+          [
+            72.1,
+            47.8
+          ],
+          [
+            70.6,
+            52.5
+          ],
+          [
+            66.3,
+            53.9
+          ],
+          [
+            55.1,
+            54
+          ],
+          [
+            43.8,
+            53.8
+          ],
+          [
+            39.7,
+            52.3
+          ],
+          [
+            37.8,
+            48.1
+          ],
+          [
+            38.1,
+            37.7
+          ],
+          [
+            37.9,
+            28
+          ],
+          [
+            39.7,
+            23.4
+          ],
+          [
+            44,
+            22
+          ]
+        ],
+        [
+          [
+            19,
+            31
+          ],
+          [
+            38,
+            31
+          ]
+        ],
+        [
+          [
+            19,
+            45
+          ],
+          [
+            38,
+            45
+          ]
+        ],
+        [
+          [
+            72,
+            38
+          ],
+          [
+            83.2,
+            38
+          ],
+          [
+            86.2,
+            44.1
+          ],
+          [
+            86,
+            55
+          ]
+        ],
+        [
+          [
+            49,
+            34
+          ],
+          [
+            61,
+            34
+          ]
+        ],
+        [
+          [
+            49,
+            42
+          ],
+          [
+            57,
+            42
+          ]
+        ]
+      ]
+    }
+  ]
+}

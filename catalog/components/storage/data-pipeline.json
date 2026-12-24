@@ -1,0 +1,104 @@
+{
+  "slug": "data-pipeline",
+  "label": "ETL Pipeline",
+  "description": "Extract, transform & load funnel",
+  "category": "Storage",
+  "provider": "database",
+  "kind": "node",
+  "keywords": [
+    "etl",
+    "elt",
+    "pipeline",
+    "dbt",
+    "airflow",
+    "ingest",
+    "transform"
+  ],
+  "aliases": [
+    "etl",
+    "dbt",
+    "airflow"
+  ],
+  "defaultWidth": 160,
+  "defaultHeight": 124,
+  "status": "active",
+  "featured": false,
+  "revisions": [
+    {
+      "revision": 1,
+      "contentHash": "43ea8489c59364c91885ade1e6dfd652645890e0ac695d227e4e2f2670a66ce3",
+      "strokes": [
+        [
+          [
+            17,
+            16.9
+          ],
+          [
+            83.2,
+            17.2
+          ],
+          [
+            56.8,
+            42
+          ],
+          [
+            57.3,
+            63.1
+          ],
+          [
+            42.9,
+            57.1
+          ],
+          [
+            42.8,
+            41.7
+          ],
+          [
+            17,
+            16.9
+          ]
+        ],
+        [
+          [
+            24,
+            23
+          ],
+          [
+            76,
+            23
+          ]
+        ],
+        [
+          [
+            52.6,
+            68
+          ],
+          [
+            51.3,
+            70.1
+          ],
+          [
+            48.8,
+            70.2
+          ],
+          [
+            47.5,
+            68
+          ],
+          [
+            48.7,
+            65.8
+          ],
+          [
+            51.2,
+            65.9
+          ],
+          [
+            52.6,
+            68
+          ]
+        ]
+      ]
+    }
+  ]
+}

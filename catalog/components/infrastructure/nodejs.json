@@ -1,0 +1,107 @@
+{
+  "slug": "nodejs",
+  "label": "Node.js",
+  "description": "Node.js JavaScript runtime",
+  "category": "Infrastructure",
+  "provider": "generic",
+  "kind": "node",
+  "keywords": [
+    "node",
+    "nodejs",
+    "javascript",
+    "typescript",
+    "express",
+    "runtime",
+    "backend"
+  ],
+  "aliases": [
+    "node",
+    "express"
+  ],
+  "defaultWidth": 160,
+  "defaultHeight": 124,
+  "status": "active",
+  "featured": false,
+  "revisions": [
+    {
+      "revision": 1,
+      "contentHash": "c8f213f226498501c427f4c0c87403b75ea284a68efdaee33846c26b85e02b4f",
+      "strokes": [
+        [
+          [
+            50,
+            11
+          ],
+          [
+            74.2,
+            24.5
+          ],
+          [
+            74.4,
+            51.5
+          ],
+          [
+            50,
+            64.9
+          ],
+          [
+            25.7,
+            51.3
+          ],
+          [
+            25.8,
+            24.5
+          ],
+          [
+            50,
+            11
+          ]
+        ],
+        [
+          [
+            43,
+            27
+          ],
+          [
+            43,
+            46.9
+          ],
+          [
+            37,
+            50
+          ],
+          [
+            33,
+            46
+          ]
+        ],
+        [
+          [
+            64,
+            29
+          ],
+          [
+            54.1,
+            27.2
+          ],
+          [
+            52,
+            33.2
+          ],
+          [
+            62.8,
+            37.8
+          ],
+          [
+            64,
+            46.1
+          ],
+          [
+            53,
+            49
+          ]
+        ]
+      ]
+    }
+  ]
+}

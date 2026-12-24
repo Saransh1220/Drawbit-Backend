@@ -1,0 +1,71 @@
+{
+  "slug": "sdk-package",
+  "label": "SDK / Code",
+  "description": "Client library, package or code",
+  "category": "Clients",
+  "provider": "client",
+  "kind": "node",
+  "keywords": [
+    "sdk",
+    "library",
+    "code",
+    "npm",
+    "package",
+    "api client",
+    "developer"
+  ],
+  "aliases": [
+    "code",
+    "library"
+  ],
+  "defaultWidth": 160,
+  "defaultHeight": 124,
+  "status": "active",
+  "featured": false,
+  "revisions": [
+    {
+      "revision": 1,
+      "contentHash": "75613a1ac359621d52227188c31e93d2e96fcfeb94a4b1017e2f1d9132eea1d3",
+      "strokes": [
+        [
+          [
+            35,
+            22
+          ],
+          [
+            15,
+            38
+          ],
+          [
+            35,
+            53.9
+          ]
+        ],
+        [
+          [
+            65,
+            22
+          ],
+          [
+            84.8,
+            38
+          ],
+          [
+            65.1,
+            54
+          ]
+        ],
+        [
+          [
+            57,
+            14.9
+          ],
+          [
+            43,
+            61
+          ]
+        ]
+      ]
+    }
+  ]
+}
