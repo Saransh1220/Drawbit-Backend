@@ -1,0 +1,47 @@
+{
+  "slug": "vercel",
+  "label": "Vercel",
+  "description": "Vercel frontend cloud & edge hosting",
+  "category": "Cloud",
+  "provider": "generic",
+  "kind": "node",
+  "keywords": [
+    "vercel",
+    "hosting",
+    "nextjs",
+    "edge",
+    "deploy",
+    "cloud"
+  ],
+  "aliases": [],
+  "defaultWidth": 160,
+  "defaultHeight": 124,
+  "status": "active",
+  "featured": true,
+  "revisions": [
+    {
+      "revision": 1,
+      "contentHash": "07f9a4119c7c0fca72c0b6a375d52e699f618fb6ca378fc56361d3a52661c6b2",
+      "strokes": [
+        [
+          [
+            50,
+            10.3
+          ],
+          [
+            82,
+            65.7
+          ],
+          [
+            18,
+            65.7
+          ],
+          [
+            50,
+            10.3
+          ]
+        ]
+      ]
+    }
+  ]
+}

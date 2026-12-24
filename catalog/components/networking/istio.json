@@ -1,0 +1,84 @@
+{
+  "slug": "istio",
+  "label": "Istio",
+  "description": "Istio Kubernetes service mesh",
+  "category": "Networking",
+  "provider": "kubernetes",
+  "kind": "node",
+  "keywords": [
+    "istio",
+    "service mesh",
+    "kubernetes",
+    "envoy",
+    "mtls"
+  ],
+  "aliases": [
+    "service mesh"
+  ],
+  "defaultWidth": 160,
+  "defaultHeight": 124,
+  "status": "active",
+  "featured": false,
+  "revisions": [
+    {
+      "revision": 1,
+      "contentHash": "0a2c48eff19dd0308ba23783a8042ceffb7af6b5c2276d387a959ccfbfaec428",
+      "strokes": [
+        [
+          [
+            28.7,
+            62
+          ],
+          [
+            71.3,
+            62
+          ],
+          [
+            44.7,
+            70
+          ],
+          [
+            28.7,
+            62
+          ]
+        ],
+        [
+          [
+            28.7,
+            59.3
+          ],
+          [
+            44.7,
+            56.7
+          ],
+          [
+            44.7,
+            27.3
+          ],
+          [
+            28.7,
+            59.3
+          ]
+        ],
+        [
+          [
+            47.3,
+            56.7
+          ],
+          [
+            71.3,
+            59.3
+          ],
+          [
+            47.3,
+            6
+          ],
+          [
+            47.3,
+            56.7
+          ]
+        ]
+      ]
+    }
+  ]
+}
