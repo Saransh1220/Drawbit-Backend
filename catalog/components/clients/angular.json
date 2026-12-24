@@ -1,0 +1,110 @@
+{
+  "slug": "angular",
+  "label": "Angular",
+  "description": "Angular web framework",
+  "category": "Clients",
+  "provider": "client",
+  "kind": "node",
+  "keywords": [
+    "angular",
+    "typescript",
+    "google",
+    "frontend",
+    "spa"
+  ],
+  "aliases": [
+    "ng"
+  ],
+  "defaultWidth": 160,
+  "defaultHeight": 124,
+  "status": "active",
+  "featured": false,
+  "revisions": [
+    {
+      "revision": 1,
+      "contentHash": "714ddb827b3fd92b68f7d42f64b7e1d6d1d2fa76d0fe001892504c0b14e137ba",
+      "strokes": [
+        [
+          [
+            62.2,
+            52.8
+          ],
+          [
+            37.8,
+            52.8
+          ],
+          [
+            34.7,
+            60.3
+          ],
+          [
+            50,
+            69
+          ],
+          [
+            65.3,
+            60.3
+          ],
+          [
+            62.2,
+            52.8
+          ]
+        ],
+        [
+          [
+            57,
+            7
+          ],
+          [
+            77.2,
+            50.5
+          ],
+          [
+            79.3,
+            17.3
+          ],
+          [
+            57,
+            7
+          ]
+        ],
+        [
+          [
+            43,
+            7
+          ],
+          [
+            20.7,
+            17.3
+          ],
+          [
+            22.8,
+            50.5
+          ],
+          [
+            43,
+            7
+          ]
+        ],
+        [
+          [
+            42,
+            43
+          ],
+          [
+            58,
+            43
+          ],
+          [
+            50,
+            23.5
+          ],
+          [
+            42,
+            43
+          ]
+        ]
+      ]
+    }
+  ]
+}

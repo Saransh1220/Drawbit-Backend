@@ -1,0 +1,83 @@
+{
+  "slug": "flutter",
+  "label": "Flutter",
+  "description": "Cross-platform mobile & UI SDK",
+  "category": "Clients",
+  "provider": "client",
+  "kind": "node",
+  "keywords": [
+    "flutter",
+    "dart",
+    "mobile",
+    "ios",
+    "android",
+    "google"
+  ],
+  "aliases": [
+    "dart"
+  ],
+  "defaultWidth": 160,
+  "defaultHeight": 124,
+  "status": "active",
+  "featured": true,
+  "revisions": [
+    {
+      "revision": 1,
+      "contentHash": "3ed304baaf66ed081bb41db3b76125230ae47302069cb2b4131d00387480dd68",
+      "strokes": [
+        [
+          [
+            56,
+            7
+          ],
+          [
+            24.9,
+            38
+          ],
+          [
+            34.5,
+            47.6
+          ],
+          [
+            75,
+            7
+          ],
+          [
+            56,
+            7
+          ]
+        ],
+        [
+          [
+            56,
+            35.6
+          ],
+          [
+            39.3,
+            52.3
+          ],
+          [
+            56,
+            69
+          ],
+          [
+            75.1,
+            69
+          ],
+          [
+            58.4,
+            52.3
+          ],
+          [
+            75.1,
+            35.6
+          ],
+          [
+            56,
+            35.6
+          ]
+        ]
+      ]
+    }
+  ]
+}

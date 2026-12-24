@@ -1,0 +1,56 @@
+{
+  "slug": "kotlin",
+  "label": "Kotlin",
+  "description": "Kotlin / Android native apps",
+  "category": "Clients",
+  "provider": "client",
+  "kind": "node",
+  "keywords": [
+    "kotlin",
+    "android",
+    "jvm",
+    "compose",
+    "mobile"
+  ],
+  "aliases": [
+    "kmp"
+  ],
+  "defaultWidth": 160,
+  "defaultHeight": 124,
+  "status": "active",
+  "featured": false,
+  "revisions": [
+    {
+      "revision": 1,
+      "contentHash": "e655e7a2343f0ccbda9ed0abc6159f822eaa12dd1be18c5f42fc3a64a759da83",
+      "strokes": [
+        [
+          [
+            78,
+            66
+          ],
+          [
+            22,
+            66
+          ],
+          [
+            22,
+            10
+          ],
+          [
+            78,
+            10
+          ],
+          [
+            50,
+            38
+          ],
+          [
+            78,
+            66
+          ]
+        ]
+      ]
+    }
+  ]
+}

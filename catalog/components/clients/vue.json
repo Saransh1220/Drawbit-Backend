@@ -1,0 +1,91 @@
+{
+  "slug": "vue",
+  "label": "Vue",
+  "description": "Vue.js frontend framework",
+  "category": "Clients",
+  "provider": "client",
+  "kind": "node",
+  "keywords": [
+    "vue",
+    "vuejs",
+    "nuxt",
+    "frontend",
+    "spa",
+    "ui"
+  ],
+  "aliases": [
+    "vuejs"
+  ],
+  "defaultWidth": 160,
+  "defaultHeight": 124,
+  "status": "active",
+  "featured": true,
+  "revisions": [
+    {
+      "revision": 1,
+      "contentHash": "2c177e370ef6df23b3ca4a0ea539b6549a2016b2e6a2cfcde62f3ccec9bfb703",
+      "strokes": [
+        [
+          [
+            82.3,
+            10
+          ],
+          [
+            55.6,
+            10
+          ],
+          [
+            50,
+            19.6
+          ],
+          [
+            44.4,
+            10
+          ],
+          [
+            17.7,
+            10
+          ],
+          [
+            50,
+            66
+          ],
+          [
+            82.3,
+            10
+          ]
+        ],
+        [
+          [
+            50,
+            43.6
+          ],
+          [
+            31.6,
+            11.7
+          ],
+          [
+            43.5,
+            11.7
+          ],
+          [
+            50,
+            22.9
+          ],
+          [
+            56.5,
+            11.7
+          ],
+          [
+            68.4,
+            11.7
+          ],
+          [
+            50,
+            43.6
+          ]
+        ]
+      ]
+    }
+  ]
+}
