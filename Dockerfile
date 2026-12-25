@@ -32,6 +32,8 @@ COPY --from=builder /out/migrate ./migrate
 COPY --from=builder /out/catalog-cli ./catalog-cli
 COPY --from=builder /app/db/migrations ./db/migrations
 COPY --from=builder /app/catalog/components ./catalog/components
+COPY start.sh ./start.sh
+RUN sed -i 's/\r$//' ./start.sh && chmod +x ./start.sh
 
 EXPOSE 8080
 

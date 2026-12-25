@@ -8,7 +8,7 @@ services:
     # Run pending migrations before starting the server; keep SYNC_CATALOG_ON_BOOT=true
     # for the initial deploy (or pack updates), then optionally flip it to false for faster wakes.
     # exec ensures SIGTERM reaches ./server for graceful shutdown.
-    dockerCommand: sh -c './migrate up && if [ "${SYNC_CATALOG_ON_BOOT:-false}" = "true" ]; then ./catalog-cli sync -dir catalog/components; fi && exec ./server'
+    dockerCommand: ./start.sh
     # Use /health (not /ready) so health checks stay lightweight while /ready checks DB and Redis.
     healthCheckPath: /health
     envVars:
