@@ -124,7 +124,7 @@ func (t *NibToolTurn) appendAnswer(text string) error {
 
 func (t *NibToolTurn) applyNodesAndEdges(nodes []NibNodeWire, edges []NibEdgeWire) error {
 	for _, n := range nodes {
-		raw := NibStep{Kind: "node", ID: n.ID, Label: n.Label, NodeKind: n.NodeKind, Tone: n.Tone, Lane: n.Lane}
+		raw := NibStep{Kind: "node", ID: n.ID, Label: n.Label, NodeKind: n.NodeKind, Tone: n.Tone, Lane: n.Lane, ComponentID: n.ComponentID}
 		step, op, err := ValidateNibStep(raw, t.State)
 		if err != nil {
 			// Skip echoed copies of existing nodes (same alias and label) on expansion calls.

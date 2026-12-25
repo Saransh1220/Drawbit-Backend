@@ -184,4 +184,37 @@ func TestCompleteNibToolTurn_AllCapabilitiesAndSafety(t *testing.T) {
 	if _, err := CompleteNibToolTurn(blankReq, "   ", nil); err == nil {
 		t.Fatal("expected error for empty tool turn")
 	}
+
+	// 7. Semantic componentId hints stay independent of nodeKind and safely normalize invalid values.
+	hintRes, err := CompleteNibToolTurn(blankReq, "", []ToolCall{
+		{
+			ID:   "c1",
+			Name: ToolCreateDiagram,
+			Arguments: `{"title":"API stack","subtitle":"","answer":"Drafted.","nodes":[
+				{"id":"p1","label":"Session Cache","nodeKind":"step","tone":"neutral","lane":"below","componentId":"Redis-Cache"},
+				{"id":"p2","label":"Cache hit?","nodeKind":"decision","tone":"neutral","lane":"main","componentId":"redis-cache@2"},
+				{"id":"p3","label":"Bundle","nodeKind":"step","tone":"neutral","lane":"main","componentId":"bundle"},
+				{"id":"p4","label":"Bad URL","nodeKind":"step","tone":"neutral","lane":"main","componentId":"https://evil.example/x.svg"},
+				{"id":"p5","label":"Fallback node","nodeKind":"terminal","tone":"success","lane":"main","componentId":"mystery-widget"}
+			],"edges":[]}`,
+		},
+	})
+	if err != nil {
+		t.Fatalf("expected componentId diagram turn to succeed, got %v", err)
+	}
+	if len(hintRes.Ops) != 5 {
+		t.Fatalf("expected 5 node ops, got %d", len(hintRes.Ops))
+	}
+	if hintRes.Ops[0].ComponentID != "redis-cache" || hintRes.Ops[0].NodeKind != "step" {
+		t.Fatalf("expected normalized redis-cache with step kind, got %+v", hintRes.Ops[0])
+	}
+	if hintRes.Ops[1].ComponentID != "" || hintRes.Ops[1].NodeKind != "decision" {
+		t.Fatalf("expected pinned revision hint stripped while preserving decision kind, got %+v", hintRes.Ops[1])
+	}
+	if hintRes.Ops[2].ComponentID != "" || hintRes.Ops[3].ComponentID != "" {
+		t.Fatalf("expected reserved/URL component hints cleared, got %+v %+v", hintRes.Ops[2], hintRes.Ops[3])
+	}
+	if hintRes.Ops[4].ComponentID != "mystery-widget" || hintRes.Ops[4].NodeKind != "terminal" {
+		t.Fatalf("expected valid unknown slug preserved for client fallback, got %+v", hintRes.Ops[4])
+	}
 }

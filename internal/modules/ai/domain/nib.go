@@ -6,7 +6,10 @@ import (
 	"unicode/utf8"
 )
 
-var nibHexColorPattern = regexp.MustCompile(`^#[0-9a-fA-F]{6}$`)
+var (
+	nibHexColorPattern    = regexp.MustCompile(`^#[0-9a-fA-F]{6}$`)
+	nibComponentIDPattern = regexp.MustCompile(`^[a-z0-9]+(?:-[a-z0-9]+)*$`)
+)
 
 const (
 	ModeNib Mode = "nib"
@@ -86,6 +89,7 @@ type NibStep struct {
 	NodeKind    string   `json:"nodeKind,omitempty"`
 	Tone        string   `json:"tone,omitempty"`
 	Lane        string   `json:"lane,omitempty"`
+	ComponentID string   `json:"componentId,omitempty"`
 	Role        string   `json:"role,omitempty"`
 	From        string   `json:"from,omitempty"`
 	To          string   `json:"to,omitempty"`
@@ -106,6 +110,7 @@ type NibOperation struct {
 	NodeKind    string `json:"nodeKind,omitempty"`
 	Tone        string `json:"tone,omitempty"`
 	Lane        string `json:"lane,omitempty"`
+	ComponentID string `json:"componentId,omitempty"`
 	Role        string `json:"role,omitempty"`
 	From        string `json:"from"`
 	To          string `json:"to"`
@@ -140,11 +145,12 @@ type NibFocusWire struct {
 }
 
 type NibNodeWire struct {
-	ID       string `json:"id"`
-	Label    string `json:"label"`
-	NodeKind string `json:"nodeKind,omitempty"`
-	Tone     string `json:"tone,omitempty"`
-	Lane     string `json:"lane,omitempty"`
+	ID          string `json:"id"`
+	Label       string `json:"label"`
+	NodeKind    string `json:"nodeKind,omitempty"`
+	Tone        string `json:"tone,omitempty"`
+	Lane        string `json:"lane,omitempty"`
+	ComponentID string `json:"componentId,omitempty"`
 }
 
 type NibEdgeWire struct {
@@ -475,10 +481,11 @@ func ValidateNibStep(raw NibStep, state *NibAliasState) (NibStep, *NibOperation,
 		}
 		tone := normalizeNibTone(raw.Tone)
 		lane := normalizeNibLane(raw.Lane)
+		componentID := normalizeNibComponentID(raw.ComponentID)
 		state.Proposed[id] = true
 		state.OpCount++
-		step := NibStep{Kind: "node", ID: id, Label: label, NodeKind: nodeKind, Tone: tone, Lane: lane}
-		op := &NibOperation{Kind: "node", ID: id, Label: label, NodeKind: nodeKind, Tone: tone, Lane: lane}
+		step := NibStep{Kind: "node", ID: id, Label: label, NodeKind: nodeKind, Tone: tone, Lane: lane, ComponentID: componentID}
+		op := &NibOperation{Kind: "node", ID: id, Label: label, NodeKind: nodeKind, Tone: tone, Lane: lane, ComponentID: componentID}
 		return step, op, nil
 
 	case "edge":
@@ -641,6 +648,14 @@ func normalizeNibRole(raw string) string {
 	default:
 		return ""
 	}
+}
+
+func normalizeNibComponentID(raw string) string {
+	slug := strings.ToLower(strings.TrimSpace(raw))
+	if len(slug) < 2 || len(slug) > 64 || slug == "bundle" || !nibComponentIDPattern.MatchString(slug) {
+		return ""
+	}
+	return slug
 }
 
 func normalizeNibHexColor(raw string) (string, bool) {
