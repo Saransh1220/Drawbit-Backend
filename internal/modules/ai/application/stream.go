@@ -105,7 +105,7 @@ func streamProvider(ctx context.Context, generator streamingGenerator, req domai
 		if !ok {
 			return domain.ProviderResponse{}, domain.ErrDisabled()
 		}
-		return streamNib(ctx, toolGen, req, input, emit)
+		return streamNib(ctx, toolGen, req, input, nil, emit)
 	}
 	if req.Mode == domain.ModeDiagram {
 		return streamFlow(ctx, generator, req, input, emit)

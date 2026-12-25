@@ -142,7 +142,7 @@ func TestStreamNib_DispatchesStatusesAndNoteMetadata(t *testing.T) {
 	}
 
 	var statuses []string
-	_, err := streamNib(context.Background(), streamer, domain.ProviderRequest{Mode: domain.ModeNib}, req, func(u StreamUpdate) error {
+	_, err := streamNib(context.Background(), streamer, domain.ProviderRequest{Mode: domain.ModeNib}, req, nil, func(u StreamUpdate) error {
 		if u.Event == "status" {
 			statuses = append(statuses, u.Status)
 		}

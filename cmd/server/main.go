@@ -7,7 +7,9 @@ import (
 
 	"github.com/drawbit/backend/internal/gateway"
 	"github.com/drawbit/backend/internal/modules/ai"
+	aiApp "github.com/drawbit/backend/internal/modules/ai/application"
 	"github.com/drawbit/backend/internal/modules/architecture"
+	archApp "github.com/drawbit/backend/internal/modules/architecture/application"
 	"github.com/drawbit/backend/internal/modules/auth"
 	authInfra "github.com/drawbit/backend/internal/modules/auth/infrastructure"
 	"github.com/drawbit/backend/internal/modules/billing"
@@ -94,7 +96,14 @@ func main() {
 		logger.Error("Failed to configure AI replay encryption keyring", "error", err)
 		os.Exit(1)
 	}
-	aiModule := ai.NewModule(dbPool, redisClient, cfg, aiKeyring, logger)
+	aiModule := ai.NewModule(
+		dbPool,
+		redisClient,
+		cfg,
+		aiKeyring,
+		logger,
+		aiApp.WithCatalogProvider(architectureCatalogAdapter{service: architectureModule.Service}),
+	)
 
 	// 6. Build HTTP Router
 	checkpointContext, stopCheckpoints := context.WithCancel(ctx)
@@ -122,4 +131,25 @@ func main() {
 		logger.Error("Server terminated unexpectedly", "error", err)
 		os.Exit(1)
 	}
+}
+
+type architectureCatalogAdapter struct {
+	service *archApp.Service
+}
+
+func (a architectureCatalogAdapter) ListActiveCatalog(ctx context.Context) ([]aiApp.CatalogEntry, error) {
+	manifest, err := a.service.ListManifest(ctx, false)
+	if err != nil {
+		return nil, err
+	}
+	entries := make([]aiApp.CatalogEntry, 0, len(manifest.Components))
+	for _, item := range manifest.Components {
+		entries = append(entries, aiApp.CatalogEntry{
+			Slug:     item.Slug,
+			Label:    item.Label,
+			Category: item.Category,
+			Aliases:  item.Aliases,
+		})
+	}
+	return entries, nil
 }

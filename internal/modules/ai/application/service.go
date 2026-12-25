@@ -44,11 +44,20 @@ type Service struct {
 	generator Generator
 	store     Store
 	limiter   Limiter
+	catalog   *catalogCache
 	logger    *slog.Logger
 	now       func() time.Time
 }
 
 type Option func(*Service)
+
+func WithCatalogProvider(provider CatalogProvider) Option {
+	return func(s *Service) {
+		if provider != nil {
+			s.catalog = newCatalogCache(provider, s.now)
+		}
+	}
+}
 
 func WithClock(clock func() time.Time) Option {
 	return func(s *Service) {
@@ -210,9 +219,14 @@ func (s *Service) generate(ctx context.Context, userID string, rawReq domain.Gen
 		SchemaName:   schemaName,
 		JSONSchema:   jsonSchema,
 	}
+	var catalogIdx *CatalogIndex
 	var providerResp domain.ProviderResponse
 	if emit == nil {
 		providerResp, err = s.generator.Generate(providerCtx, providerRequest)
+	} else if req.Mode == domain.ModeNib {
+		toolGen := s.generator.(toolStreamingGenerator)
+		catalogIdx = s.catalog.Get(providerCtx)
+		providerResp, err = streamNib(providerCtx, toolGen, providerRequest, req, catalogIdx, emit)
 	} else {
 		providerResp, err = streamProvider(providerCtx, streamer, providerRequest, req, emit)
 	}
@@ -227,10 +241,14 @@ func (s *Service) generate(ctx context.Context, userID string, rawReq domain.Gen
 		return GenerateOutcome{RetryAfter: retry}, mappedErr
 	}
 
+	var compStats ComponentResolutionStats
 	var validated domain.GenerateResponse
 	if emit != nil && req.Mode == domain.ModeNib {
 		validated.RequestID = req.RequestID
 		validated.Nib, err = domain.CompleteNibToolTurn(req, providerResp.Content, providerResp.ToolCalls)
+		if err == nil {
+			compStats = canonicalizeNibComponents(validated.Nib, catalogIdx)
+		}
 	} else if emit != nil && req.Mode == domain.ModeDiagram {
 		validated.RequestID = req.RequestID
 		validated.Flow, err = completeFlow(providerResp.Content)
@@ -278,7 +296,7 @@ func (s *Service) generate(ctx context.Context, userID string, rawReq domain.Gen
 
 	validated.CreditsRemaining = credits.Remaining
 	validated.CreditsLimit = credits.Limit
-	s.logOutcome(req.RequestID, req.Mode, started, "completed", http.StatusOK, false, false)
+	s.logOutcome(req.RequestID, req.Mode, started, "completed", http.StatusOK, false, false, compStats)
 	return GenerateOutcome{Response: validated}, nil
 }
 
@@ -347,9 +365,9 @@ func errorStatus(err error) int {
 	return http.StatusInternalServerError
 }
 
-func (s *Service) logOutcome(requestID string, mode domain.Mode, started time.Time, outcome string, status int, rateLimited, replay bool) {
+func (s *Service) logOutcome(requestID string, mode domain.Mode, started time.Time, outcome string, status int, rateLimited, replay bool, compStats ...ComponentResolutionStats) {
 	statusClass := fmt.Sprintf("%dxx", status/100)
-	s.logger.Info("ai_generate",
+	attrs := []any{
 		"request_id", requestID,
 		"mode", string(mode),
 		"elapsed_ms", time.Since(started).Milliseconds(),
@@ -357,5 +375,13 @@ func (s *Service) logOutcome(requestID string, mode domain.Mode, started time.Ti
 		"status_class", statusClass,
 		"rate_limited", rateLimited,
 		"replay", replay,
-	)
+	}
+	if len(compStats) > 0 && compStats[0].RequestedCount > 0 {
+		attrs = append(attrs,
+			"nib_components_requested", compStats[0].RequestedCount,
+			"nib_components_resolved", compStats[0].Resolved,
+			"nib_components_missed", compStats[0].Missed,
+		)
+	}
+	s.logger.Info("ai_generate", attrs...)
 }

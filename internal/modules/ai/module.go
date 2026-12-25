@@ -19,20 +19,21 @@ type Module struct {
 	Store             *infrastructure.PostgresStore
 }
 
-func NewModule(pool *pgxpool.Pool, redisClient *redis.Client, cfg *config.Config, keyring *crypto.Keyring, logger *slog.Logger) *Module {
+func NewModule(pool *pgxpool.Pool, redisClient *redis.Client, cfg *config.Config, keyring *crypto.Keyring, logger *slog.Logger, opts ...application.Option) *Module {
 	var generator application.Generator
 	if cfg.AI.Enabled {
 		generator = infrastructure.NewOpenRouterClient(cfg.AI)
 	}
 	store := infrastructure.NewPostgresStore(pool, keyring)
 	limiter := infrastructure.NewRedisLimiter(redisClient, cfg.AI)
+	serviceOpts := append([]application.Option{application.WithLogger(logger)}, opts...)
 	service := application.NewService(
 		cfg.AI,
 		cfg.Billing.MonthlyCredits,
 		generator,
 		store,
 		limiter,
-		application.WithLogger(logger),
+		serviceOpts...,
 	)
 
 	var transcriber application.Transcriber

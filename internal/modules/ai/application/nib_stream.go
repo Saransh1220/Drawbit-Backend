@@ -6,8 +6,8 @@ import (
 	"github.com/drawbit/backend/internal/modules/ai/domain"
 )
 
-func streamNib(ctx context.Context, generator toolStreamingGenerator, req domain.ProviderRequest, input domain.GenerateRequest, emit func(StreamUpdate) error) (domain.ProviderResponse, error) {
-	req.SystemPrompt = buildNibSystemPrompt(input)
+func streamNib(ctx context.Context, generator toolStreamingGenerator, req domain.ProviderRequest, input domain.GenerateRequest, catalog *CatalogIndex, emit func(StreamUpdate) error) (domain.ProviderResponse, error) {
+	req.SystemPrompt = buildNibSystemPrompt(input, catalog)
 	req.UserPrompt = buildNibUserPayload(input)
 	req.SchemaName = ""
 	req.JSONSchema = nil

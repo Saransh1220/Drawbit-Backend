@@ -17,6 +17,7 @@
   ],
   "aliases": [
     "s3",
+    "s3-bucket",
     "bucket",
     "blob storage"
   ],

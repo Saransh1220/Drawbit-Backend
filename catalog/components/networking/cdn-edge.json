@@ -16,6 +16,7 @@
   ],
   "aliases": [
     "cdn",
+    "cloudfront",
     "edge",
     "dns"
   ],
