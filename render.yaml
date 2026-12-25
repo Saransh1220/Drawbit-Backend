@@ -1,0 +1,90 @@
+services:
+  - type: web
+    name: drawbit-backend
+    runtime: docker
+    plan: free
+    dockerfilePath: ./Dockerfile
+    # Render Free does not support preDeployCommand or Shell access.
+    # Run pending migrations before starting the server; keep SYNC_CATALOG_ON_BOOT=true
+    # for the initial deploy (or pack updates), then optionally flip it to false for faster wakes.
+    # exec ensures SIGTERM reaches ./server for graceful shutdown.
+    dockerCommand: sh -c './migrate up && if [ "${SYNC_CATALOG_ON_BOOT:-false}" = "true" ]; then ./catalog sync -dir catalog/components; fi && exec ./server'
+    # Use /health (not /ready) so health checks stay lightweight while /ready checks DB and Redis.
+    healthCheckPath: /health
+    envVars:
+      - key: ENV
+        value: production
+      - key: HOST
+        value: 0.0.0.0
+      - key: DB_MIN_CONNS
+        value: "0"
+      - key: DB_MAX_CONNS
+        value: "10"
+      - key: SYNC_CATALOG_ON_BOOT
+        value: "true"
+      - key: DRAWBIT_CLOUD_CANVAS_ENABLED
+        value: "true"
+      - key: DRAWBIT_STUDIO_PRUNING_ENABLED
+        value: "false"
+      - key: DRAWBIT_AI_ENABLED
+        value: "false"
+      - key: DRAWBIT_NIB_ENABLED
+        value: "false"
+      - key: DRAWBIT_STT_ENABLED
+        value: "false"
+      - key: DODO_PAYMENTS_ENVIRONMENT
+        value: test_mode
+      - key: JWT_SECRET
+        generateValue: true
+      # Required external services / origins (entered in Render Dashboard on first sync)
+      # Use Neon's direct (non-pooler) URL with ?sslmode=require for migrations + pgx.
+      - key: DATABASE_URL
+        sync: false
+      # Use Render Free Key Value internal URL or Upstash rediss:// URL.
+      - key: REDIS_URL
+        sync: false
+      # Exact Cloudflare Pages origin (e.g. https://drawbit.pages.dev), no trailing slash.
+      - key: APP_URL
+        sync: false
+      # Comma-separated allowed browser origins (must include APP_URL for CORS + Studio WebSockets).
+      - key: CORS_ALLOWED_ORIGINS
+        sync: false
+      # Must match VITE_GOOGLE_CLIENT_ID in Cloudflare Pages (required when ENV=production).
+      - key: GOOGLE_CLIENT_ID
+        sync: false
+      # Required when DRAWBIT_CLOUD_CANVAS_ENABLED=true (32-byte key, base64-encoded).
+      - key: DRAWBIT_AT_REST_KEY_ID
+        sync: false
+      - key: DRAWBIT_AT_REST_KEY_B64
+        sync: false
+      # Optional: set only after your first Google sign-in, restart once, then clear it.
+      - key: BOOTSTRAP_ADMIN_EMAIL
+        sync: false
+      # Optional integrations — uncomment or add directly in Render Dashboard when enabling:
+      # Cloudflare R2 (canvas images)
+      # - key: R2_ENDPOINT
+      #   sync: false
+      # - key: R2_BUCKET
+      #   value: drawbit-storage
+      # - key: R2_REGION
+      #   value: auto
+      # - key: R2_ACCESS_KEY_ID
+      #   sync: false
+      # - key: R2_SECRET_ACCESS_KEY
+      #   sync: false
+      # Dodo Payments (test_mode or live_mode)
+      # - key: DODO_PAYMENTS_API_KEY
+      #   sync: false
+      # - key: DODO_PAYMENTS_WEBHOOK_KEY
+      #   sync: false
+      # - key: DODO_PLUS_PRODUCT_ID
+      #   sync: false
+      # OpenRouter / Groq AI (set DRAWBIT_AI_ENABLED=true and/or DRAWBIT_NIB_ENABLED=true)
+      # - key: AI_PROVIDER
+      #   value: openrouter
+      # - key: OPENROUTER_API_KEY
+      #   sync: false
+      # - key: OPENROUTER_MODEL
+      #   sync: false
+      # - key: GROQ_API_KEY
+      #   sync: false
