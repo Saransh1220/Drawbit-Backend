@@ -18,7 +18,7 @@ RUN --mount=type=cache,target=/go/pkg/mod \
     mkdir -p /out && \
     CGO_ENABLED=0 GOOS=linux go build -o /out/server ./cmd/server && \
     CGO_ENABLED=0 GOOS=linux go build -o /out/migrate ./cmd/migrate && \
-    CGO_ENABLED=0 GOOS=linux go build -o /out/catalog ./cmd/catalog
+    CGO_ENABLED=0 GOOS=linux go build -o /out/catalog-cli ./cmd/catalog
 
 # Final stage
 FROM alpine:3.22
@@ -29,7 +29,7 @@ WORKDIR /root/
 
 COPY --from=builder /out/server ./server
 COPY --from=builder /out/migrate ./migrate
-COPY --from=builder /out/catalog ./catalog
+COPY --from=builder /out/catalog-cli ./catalog-cli
 COPY --from=builder /app/db/migrations ./db/migrations
 COPY --from=builder /app/catalog/components ./catalog/components
 
