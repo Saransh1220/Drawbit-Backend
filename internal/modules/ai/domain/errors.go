@@ -55,15 +55,19 @@ func ErrPlusRequired() *appErrors.AppError {
 	return NewError(http.StatusForbidden, CodePlusRequired, "An active Plus subscription is required to use AI.")
 }
 
-func ErrCreditsExhausted(limit int) *appErrors.AppError {
+func ErrCreditsExhausted(limit int, resetAt time.Time) *appErrors.AppError {
+	details := map[string]any{
+		"creditsRemaining": 0,
+		"creditsLimit":     limit,
+	}
+	if !resetAt.IsZero() {
+		details["creditsResetAt"] = resetAt.UTC().Format(time.RFC3339)
+	}
 	return &appErrors.AppError{
 		Code:       CodeCreditsExhausted,
-		Message:    "No AI credits remaining for this month.",
+		Message:    "No AI credits remaining for this billing period.",
 		HTTPStatus: http.StatusPaymentRequired,
-		Details: map[string]int{
-			"creditsRemaining": 0,
-			"creditsLimit":     limit,
-		},
+		Details:    details,
 	}
 }
 

@@ -10,6 +10,7 @@ import (
 
 	auth "github.com/drawbit/backend/internal/modules/auth/domain"
 	"github.com/drawbit/backend/internal/modules/billing/domain"
+	"github.com/drawbit/backend/internal/shared/credits"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -93,6 +94,10 @@ type billingAccount struct {
 	lastEventRank                                         *int16
 	creditMonth                                           string
 	remaining                                             int
+	limit                                                 int
+	nextResetAt                                           *time.Time
+	periodEnd                                             *time.Time
+	cycleAnchor                                           *time.Time
 	suspended                                             *int
 }
 
@@ -171,18 +176,30 @@ func applySubscriptionEvent(ctx context.Context, tx pgx.Tx, event domain.Subscri
 
 	tier, limit, remaining := auth.TierFree, 0, 0
 	month, suspended := account.creditMonth, account.suspended
+	nextResetAt, periodEnd, cycleAnchor := account.nextResetAt, account.periodEnd, account.cycleAnchor
 	if event.GrantsPlus() {
-		tier, limit = auth.TierPlus, monthlyCredits
-		month = now.UTC().Format("2006-01")
-		remaining = limit
-		if month == account.creditMonth {
-			balance := account.remaining
-			if suspended != nil {
-				balance = *suspended
-			}
-			remaining = max(0, min(balance, limit))
-		}
-		suspended = nil
+		tier = auth.TierPlus
+		granted := credits.EvaluateBillingGrant(credits.BillingCreditState{
+			Remaining:   account.remaining,
+			Limit:       account.limit,
+			ResetMonth:  account.creditMonth,
+			NextResetAt: account.nextResetAt,
+			PeriodEnd:   account.periodEnd,
+			CycleAnchor: account.cycleAnchor,
+			Suspended:   account.suspended,
+		}, credits.BillingGrantInput{
+			SameSubscription: account.subscriptionID != "" && account.subscriptionID == event.SubscriptionID,
+			EventPeriodEnd:   event.PeriodEnd,
+			MonthlyCredits:   monthlyCredits,
+			Now:              now,
+		})
+		limit = granted.Limit
+		remaining = granted.Remaining
+		month = granted.ResetMonth
+		nextResetAt = granted.NextResetAt
+		periodEnd = granted.PeriodEnd
+		cycleAnchor = granted.CycleAnchor
+		suspended = granted.Suspended
 	} else if account.tier == auth.TierPlus {
 		suspended = new(max(0, account.remaining))
 	}
@@ -198,14 +215,23 @@ func applySubscriptionEvent(ctx context.Context, tx pgx.Tx, event domain.Subscri
 		    cancel_at_period_end = COALESCE($7, cancel_at_period_end),
 		    current_period_end = CASE WHEN dodo_subscription_id IS DISTINCT FROM $5::varchar THEN $8::timestamptz
 		        ELSE COALESCE($8::timestamptz, current_period_end) END,
-		    ai_credits_limit = $9::integer, ai_credits_remaining = $10::integer, ai_credits_reset_month = NULLIF($11::varchar, ''),
+		    ai_credits_limit = $9::integer, ai_credits_remaining = $10::integer,
+		    ai_credits_reset_month = NULLIF($11::varchar, ''),
+		    ai_credits_next_reset_at = $16::timestamptz,
+		    ai_credits_period_end = $17::timestamptz,
+		    ai_credits_cycle_anchor = $18::timestamptz,
 		    ai_credits_updated_at = CASE WHEN ai_credits_limit <> $9::integer OR ai_credits_remaining <> $10::integer
-		        OR ai_credits_reset_month IS DISTINCT FROM NULLIF($11::varchar, '') THEN $12 ELSE ai_credits_updated_at END,
+		        OR ai_credits_reset_month IS DISTINCT FROM NULLIF($11::varchar, '')
+		        OR ai_credits_next_reset_at IS DISTINCT FROM $16::timestamptz
+		        OR ai_credits_period_end IS DISTINCT FROM $17::timestamptz
+		        OR ai_credits_cycle_anchor IS DISTINCT FROM $18::timestamptz
+		        THEN $12 ELSE ai_credits_updated_at END,
 		    dodo_suspended_ai_credits = $13, dodo_last_event_at = $14, dodo_last_event_rank = $15,
 		    updated_at = NOW()
 		WHERE id = $1
 	`, account.id, tier, event.Status, event.CustomerID, event.SubscriptionID, event.ProductID,
-		cancelAtEnd, event.PeriodEnd, limit, remaining, month, now, suspended, event.OccurredAt, rank)
+		cancelAtEnd, event.PeriodEnd, limit, remaining, month, now, suspended, event.OccurredAt, rank,
+		nextResetAt, periodEnd, cycleAnchor)
 	return eventResult{domain.WebhookApplied, "", account.id}, err
 }
 
@@ -214,7 +240,9 @@ func resolveBillingAccount(ctx context.Context, tx pgx.Tx, event domain.Subscrip
 		SELECT id, COALESCE(dodo_subscription_id, ''), COALESCE(dodo_customer_id, ''),
 		       COALESCE(dodo_checkout_session_id, ''), COALESCE(dodo_product_id, ''), COALESCE(email, ''),
 		       subscription_status, subscription_tier, dodo_last_event_at, dodo_last_event_rank,
-		       COALESCE(ai_credits_reset_month, ''), ai_credits_remaining, dodo_suspended_ai_credits
+		       COALESCE(ai_credits_reset_month, ''), ai_credits_remaining, ai_credits_limit,
+		       ai_credits_next_reset_at, ai_credits_period_end, ai_credits_cycle_anchor,
+		       dodo_suspended_ai_credits
 		FROM users
 		WHERE NOT is_anonymous AND (
 			($1 <> '' AND id = $1) OR dodo_subscription_id = $2 OR dodo_customer_id = $3 OR
@@ -234,7 +262,8 @@ func resolveBillingAccount(ctx context.Context, tx pgx.Tx, event domain.Subscrip
 		var email string
 		if err := rows.Scan(&candidate.id, &candidate.subscriptionID, &candidate.customerID, &candidate.checkoutID,
 			&candidate.productID, &email, &candidate.status, &candidate.tier, &candidate.lastEventAt,
-			&candidate.lastEventRank, &candidate.creditMonth, &candidate.remaining, &candidate.suspended); err != nil {
+			&candidate.lastEventRank, &candidate.creditMonth, &candidate.remaining, &candidate.limit,
+			&candidate.nextResetAt, &candidate.periodEnd, &candidate.cycleAnchor, &candidate.suspended); err != nil {
 			return nil, "", err
 		}
 		hasProviderLink := candidate.subscriptionID == event.SubscriptionID || candidate.customerID == event.CustomerID

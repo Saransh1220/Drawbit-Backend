@@ -2,6 +2,8 @@ package domain
 
 import (
 	"time"
+
+	"github.com/drawbit/backend/internal/shared/credits"
 )
 
 // SubscriptionTier defines the tier of a user account.
@@ -45,6 +47,9 @@ type User struct {
 	AICreditsRemaining    int                `json:"aiCreditsRemaining"`
 	AICreditsLimit        int                `json:"aiCreditsLimit"`
 	AICreditsResetMonth   *string            `json:"aiCreditsResetMonth,omitempty"`
+	AICreditsNextResetAt  *time.Time         `json:"-"`
+	AICreditsCycleAnchor  *time.Time         `json:"-"`
+	AICreditsResetAt      *time.Time         `json:"aiCreditsResetAt,omitempty"`
 	AICreditsUpdatedAt    *time.Time         `json:"aiCreditsUpdatedAt,omitempty"`
 	AILastUsedAt          *time.Time         `json:"aiLastUsedAt,omitempty"`
 	CreatedAt             time.Time          `json:"createdAt"`
@@ -55,6 +60,19 @@ type User struct {
 func (u *User) HasActivePlus() bool {
 	return u.SubscriptionTier == TierPlus &&
 		(u.SubscriptionStatus == StatusActive || u.SubscriptionStatus == StatusTrialing)
+}
+
+// PopulateAICreditsResetAt sets the next UTC monthly reset timestamp for active Plus accounts.
+// It returns nil when canceled at period end so the UI never promises a reset that will not happen.
+func (u *User) PopulateAICreditsResetAt(now time.Time) {
+	if u == nil {
+		return
+	}
+	if u.IsAnonymous || !u.HasActivePlus() {
+		u.AICreditsResetAt = nil
+		return
+	}
+	u.AICreditsResetAt = credits.DisplayResetAt(u.AICreditsNextResetAt, u.AICreditsCycleAnchor, u.CancelAtPeriodEnd, now)
 }
 
 // RefreshToken represents a persisted session refresh token in the database.

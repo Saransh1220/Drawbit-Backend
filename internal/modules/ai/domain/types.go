@@ -176,6 +176,7 @@ type NodeDoc struct {
 type CreditState struct {
 	Remaining int
 	Limit     int
+	ResetAt   time.Time
 }
 
 type LabelEdit struct {
@@ -212,6 +213,7 @@ type GenerateResponse struct {
 	NodeDocs         []NodeDoc      `json:"nodeDocs,omitempty"`
 	CreditsRemaining int            `json:"creditsRemaining"`
 	CreditsLimit     int            `json:"creditsLimit"`
+	CreditsResetAt   *time.Time     `json:"creditsResetAt,omitempty"`
 }
 
 // ToolDef describes a typed function tool exposed to the model.

@@ -280,20 +280,34 @@ func (h *Handler) runStream(w http.ResponseWriter, r *http.Request, userID strin
 	})
 	if err != nil {
 		if sequence == 0 {
-			if outcome.RetryAfter > 0 {
-				w.Header().Set("Retry-After", strconv.Itoa(int(math.Ceil(outcome.RetryAfter.Seconds()))))
-			}
+			writeRetryAfter(w, outcome.RetryAfter)
 			response.Error(w, err)
 		} else {
 			failure := response.ErrorPayload{Code: domain.CodeProviderError, Message: "AI couldn’t finish this request. Try again."}
 			var appErr *appErrors.AppError
-			if errors.As(err, &appErr) && (appErr.Code == domain.CodeProviderInvalid || appErr.Code == domain.CodeTimeout || appErr.Code == domain.CodeProviderQuota) {
+			if errors.As(err, &appErr) && isSafeStreamFailureCode(appErr.Code) {
 				failure.Code = appErr.Code
 				failure.Message = appErr.Message
+				failure.Details = appErr.Details
 			}
 			_ = send("failed", failure)
 		}
 		return
 	}
 	_ = send("completed", outcome.Response)
+}
+
+func isSafeStreamFailureCode(code string) bool {
+	switch code {
+	case domain.CodeProviderInvalid,
+		domain.CodeTimeout,
+		domain.CodeProviderQuota,
+		domain.CodeCreditsExhausted,
+		domain.CodePlusRequired,
+		domain.CodeRateLimited,
+		domain.CodeConcurrencyLimited:
+		return true
+	default:
+		return false
+	}
 }

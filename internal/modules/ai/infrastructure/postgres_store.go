@@ -9,6 +9,7 @@ import (
 
 	"github.com/drawbit/backend/internal/modules/ai/domain"
 	authDomain "github.com/drawbit/backend/internal/modules/auth/domain"
+	sharedCredits "github.com/drawbit/backend/internal/shared/credits"
 	"github.com/drawbit/backend/internal/shared/crypto"
 	appErrors "github.com/drawbit/backend/pkg/errors"
 	"github.com/jackc/pgx/v5"
@@ -27,12 +28,29 @@ func NewPostgresStore(pool *pgxpool.Pool, keyring *crypto.Keyring) *PostgresStor
 }
 
 type lockedUser struct {
-	isAnonymous bool
-	tier        authDomain.SubscriptionTier
-	status      authDomain.SubscriptionStatus
-	remaining   int
-	limit       int
-	resetMonth  string
+	isAnonymous       bool
+	tier              authDomain.SubscriptionTier
+	status            authDomain.SubscriptionStatus
+	cancelAtPeriodEnd bool
+	currentPeriodEnd  *time.Time
+	remaining         int
+	limit             int
+	resetMonth        string
+	nextResetAt       *time.Time
+	periodEnd         *time.Time
+	cycleAnchor       *time.Time
+}
+
+func (u lockedUser) hasExpiredCancellation(now time.Time) bool {
+	return sharedCredits.IsCanceledPeriodExpired(u.cancelAtPeriodEnd, u.currentPeriodEnd, u.periodEnd, now)
+}
+
+func (u lockedUser) displayResetAt(now time.Time) time.Time {
+	ts := sharedCredits.DisplayResetAt(u.nextResetAt, u.cycleAnchor, u.cancelAtPeriodEnd, now)
+	if ts == nil {
+		return time.Time{}
+	}
+	return *ts
 }
 
 func (u lockedUser) hasActivePlus() bool {
@@ -46,17 +64,22 @@ func replayAAD(userID, requestID string) []byte {
 }
 
 // lockUserAndRollover locks the user row FIRST (matching billing webhook_store.go lock order)
-// and applies lazy UTC month rollover for eligible Plus accounts.
+// and applies lazy billing-cycle rollover (or UTC calendar-month fallback for legacy/manual accounts).
 func lockUserAndRollover(ctx context.Context, tx pgx.Tx, userID string, monthlyCredits int, now time.Time) (lockedUser, string, error) {
 	month := now.UTC().Format("2006-01")
 	var u lockedUser
 	err := tx.QueryRow(ctx, `
-		SELECT is_anonymous, subscription_tier, subscription_status,
-		       ai_credits_remaining, ai_credits_limit, COALESCE(ai_credits_reset_month, '')
+		SELECT is_anonymous, subscription_tier, subscription_status, cancel_at_period_end, current_period_end,
+		       ai_credits_remaining, ai_credits_limit, COALESCE(ai_credits_reset_month, ''),
+		       ai_credits_next_reset_at, ai_credits_period_end, ai_credits_cycle_anchor
 		FROM users
 		WHERE id = $1
 		FOR UPDATE
-	`, userID).Scan(&u.isAnonymous, &u.tier, &u.status, &u.remaining, &u.limit, &u.resetMonth)
+	`, userID).Scan(
+		&u.isAnonymous, &u.tier, &u.status, &u.cancelAtPeriodEnd, &u.currentPeriodEnd,
+		&u.remaining, &u.limit, &u.resetMonth,
+		&u.nextResetAt, &u.periodEnd, &u.cycleAnchor,
+	)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return lockedUser{}, month, appErrors.NewUnauthorized("Account not found.")
 	}
@@ -64,27 +87,40 @@ func lockUserAndRollover(ctx context.Context, tx pgx.Tx, userID string, monthlyC
 		return lockedUser{}, month, err
 	}
 
-	if !u.hasActivePlus() {
+	if !u.hasActivePlus() || u.hasExpiredCancellation(now) {
 		return u, month, domain.ErrPlusRequired()
 	}
 
-	if u.resetMonth != month {
-		u.remaining = monthlyCredits
-		u.limit = monthlyCredits
-		u.resetMonth = month
+	rolled, changed := sharedCredits.EvaluateLazyRollover(sharedCredits.LazyRolloverState{
+		Remaining:         u.remaining,
+		Limit:             u.limit,
+		ResetMonth:        u.resetMonth,
+		NextResetAt:       u.nextResetAt,
+		PeriodEnd:         u.periodEnd,
+		CycleAnchor:       u.cycleAnchor,
+		CancelAtPeriodEnd: u.cancelAtPeriodEnd,
+	}, monthlyCredits, now)
+	u.remaining = rolled.Remaining
+	u.limit = rolled.Limit
+	u.resetMonth = rolled.ResetMonth
+	u.nextResetAt = rolled.NextResetAt
+	u.periodEnd = rolled.PeriodEnd
+	u.cycleAnchor = rolled.CycleAnchor
+	if changed {
 		if _, err := tx.Exec(ctx, `
 			UPDATE users
 			SET ai_credits_remaining = $2,
-			    ai_credits_limit = $2,
-			    ai_credits_reset_month = $3,
-			    ai_credits_updated_at = $4,
+			    ai_credits_limit = $3,
+			    ai_credits_reset_month = $4,
+			    ai_credits_next_reset_at = $5,
+			    ai_credits_period_end = $6,
+			    ai_credits_cycle_anchor = $7,
+			    ai_credits_updated_at = $8,
 			    updated_at = NOW()
 			WHERE id = $1
-		`, userID, monthlyCredits, month, now); err != nil {
+		`, userID, u.remaining, u.limit, u.resetMonth, u.nextResetAt, u.periodEnd, u.cycleAnchor, now); err != nil {
 			return lockedUser{}, month, err
 		}
-	} else if u.limit == 0 && monthlyCredits > 0 {
-		u.limit = monthlyCredits
 	}
 	return u, month, nil
 }
@@ -155,7 +191,7 @@ func (s *PostgresStore) Admit(
 							result = domain.AdmissionResult{
 								Outcome:        domain.AdmissionReplay,
 								AdmissionMonth: month,
-								Credits:        domain.CreditState{Remaining: u.remaining, Limit: u.limit},
+								Credits:        domain.CreditState{Remaining: u.remaining, Limit: u.limit, ResetAt: u.displayResetAt(now)},
 								ReplayResponse: &cached,
 							}
 							return nil
@@ -185,7 +221,7 @@ func (s *PostgresStore) Admit(
 			return err
 		}
 		if u.remaining-pendingCount <= 0 {
-			return domain.ErrCreditsExhausted(u.limit)
+			return domain.ErrCreditsExhausted(u.limit, u.displayResetAt(now))
 		}
 
 		leaseExp := now.Add(domain.PendingLeaseTTL)
@@ -220,7 +256,7 @@ func (s *PostgresStore) Admit(
 		result = domain.AdmissionResult{
 			Outcome:        domain.AdmissionGranted,
 			AdmissionMonth: month,
-			Credits:        domain.CreditState{Remaining: u.remaining, Limit: u.limit},
+			Credits:        domain.CreditState{Remaining: u.remaining, Limit: u.limit, ResetAt: u.displayResetAt(now)},
 		}
 		return nil
 	})
@@ -239,12 +275,17 @@ func (s *PostgresStore) Complete(
 		// 1. Lock user row FIRST (shared lock order).
 		var u lockedUser
 		err := tx.QueryRow(ctx, `
-			SELECT is_anonymous, subscription_tier, subscription_status,
-			       ai_credits_remaining, ai_credits_limit, COALESCE(ai_credits_reset_month, '')
+			SELECT is_anonymous, subscription_tier, subscription_status, cancel_at_period_end, current_period_end,
+			       ai_credits_remaining, ai_credits_limit, COALESCE(ai_credits_reset_month, ''),
+			       ai_credits_next_reset_at, ai_credits_period_end, ai_credits_cycle_anchor
 			FROM users
 			WHERE id = $1
 			FOR UPDATE
-		`, userID).Scan(&u.isAnonymous, &u.tier, &u.status, &u.remaining, &u.limit, &u.resetMonth)
+		`, userID).Scan(
+			&u.isAnonymous, &u.tier, &u.status, &u.cancelAtPeriodEnd, &u.currentPeriodEnd,
+			&u.remaining, &u.limit, &u.resetMonth,
+			&u.nextResetAt, &u.periodEnd, &u.cycleAnchor,
+		)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return appErrors.NewUnauthorized("Account not found.")
 		}
@@ -272,7 +313,15 @@ func (s *PostgresStore) Complete(
 		}
 
 		nowMonth := now.UTC().Format("2006-01")
-		if storedMonth != admissionMonth || storedMonth != nowMonth || u.resetMonth != nowMonth {
+		rolledSinceAdmit := storedMonth != admissionMonth || storedMonth != nowMonth
+		if u.nextResetAt != nil && !u.nextResetAt.IsZero() {
+			// For billing-cycle accounts, ai_credits_reset_month legitimately stays on the
+			// grant month until ai_credits_next_reset_at passes; guard against crossing that boundary.
+			rolledSinceAdmit = rolledSinceAdmit || !u.nextResetAt.UTC().After(now)
+		} else {
+			rolledSinceAdmit = rolledSinceAdmit || u.resetMonth != nowMonth
+		}
+		if rolledSinceAdmit {
 			_, _ = tx.Exec(ctx, `
 				UPDATE ai_generation_requests
 				SET state = 'failed', error_code = $3, updated_at = $4
@@ -280,7 +329,7 @@ func (s *PostgresStore) Complete(
 			`, userID, requestID, domain.CodeTimeout, now)
 			return domain.ErrTimeout()
 		}
-		if !u.hasActivePlus() {
+		if !u.hasActivePlus() || u.hasExpiredCancellation(now) {
 			_, _ = tx.Exec(ctx, `
 				UPDATE ai_generation_requests
 				SET state = 'failed', error_code = $3, updated_at = $4
@@ -298,7 +347,7 @@ func (s *PostgresStore) Complete(
 				SET state = 'failed', error_code = $3, updated_at = $4
 				WHERE user_id = $1 AND request_id = $2
 			`, userID, requestID, domain.CodeCreditsExhausted, now)
-			return domain.ErrCreditsExhausted(limit)
+			return domain.ErrCreditsExhausted(limit, u.displayResetAt(now))
 		}
 
 		newRemaining := u.remaining - 1
@@ -347,7 +396,7 @@ func (s *PostgresStore) Complete(
 			return err
 		}
 
-		credits = domain.CreditState{Remaining: newRemaining, Limit: limit}
+		credits = domain.CreditState{Remaining: newRemaining, Limit: limit, ResetAt: u.displayResetAt(now)}
 		return nil
 	})
 	return credits, err
@@ -385,15 +434,16 @@ func (s *PostgresStore) PurgeExpired(ctx context.Context, now time.Time) error {
 func (s *PostgresStore) HasActivePlus(ctx context.Context, userID string) (bool, error) {
 	var u lockedUser
 	err := s.pool.QueryRow(ctx, `
-		SELECT is_anonymous, subscription_tier, subscription_status
+		SELECT is_anonymous, subscription_tier, subscription_status, cancel_at_period_end,
+		       current_period_end, ai_credits_period_end
 		FROM users
 		WHERE id = $1
-	`, userID).Scan(&u.isAnonymous, &u.tier, &u.status)
+	`, userID).Scan(&u.isAnonymous, &u.tier, &u.status, &u.cancelAtPeriodEnd, &u.currentPeriodEnd, &u.periodEnd)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return false, appErrors.NewUnauthorized("Account not found.")
 	}
 	if err != nil {
 		return false, err
 	}
-	return u.hasActivePlus(), nil
+	return u.hasActivePlus() && !u.hasExpiredCancellation(time.Now().UTC()), nil
 }

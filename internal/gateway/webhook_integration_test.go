@@ -245,7 +245,87 @@ func TestDodoWebhookPostgresLifecycle(t *testing.T) {
 	account("Plus", "active", 3, false)
 	post("plan_changed", payload("plan_changed", "active", "other_product", user, newSub, now.Add(-5*time.Second), false), 204)
 	account("Free", "canceled", 0, false)
-	exec(`UPDATE users SET ai_credits_reset_month='2000-01' WHERE id=$1`, user)
+	// Legacy fallback row (no billing period anchor) resets when month changes.
+	exec(`UPDATE users SET ai_credits_reset_month='2000-01', ai_credits_next_reset_at=NULL, ai_credits_period_end=NULL, ai_credits_cycle_anchor=NULL WHERE id=$1`, user)
 	post("new_month", payload("renewed", "active", "prod_plus", user, newSub, now.Add(-4*time.Second), false), 204)
+	account("Plus", "active", 10, false)
+
+	// Same-period renewed replay (jittered +12h) must NOT reset spent credits.
+	exec(`UPDATE users SET ai_credits_remaining=4 WHERE id=$1`, user)
+	samePeriodPayload := func(periodEnd time.Time, at time.Time) []byte {
+		body, err := json.Marshal(map[string]any{"type": "subscription.renewed", "timestamp": at,
+			"data": map[string]any{"subscription_id": newSub, "product_id": "prod_plus", "status": "active",
+				"cancel_at_next_billing_date": false, "next_billing_date": periodEnd,
+				"metadata": map[string]string{"drawbit_user_id": user},
+				"customer": map[string]string{"customer_id": customer, "email": email},
+			}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return body
+	}
+	post("same_period_renew", samePeriodPayload(now.Add(30*24*time.Hour+12*time.Hour), now.Add(-3*time.Second)), 204)
+	account("Plus", "active", 4, false)
+
+	// Advancing next_billing_date to a later cycle (+60d from now, simulating a multi-month period)
+	// resets credits to 10, stores the full period_end, and steps next_reset_at by 1 month.
+	nextPeriodEnd := now.Add(60 * 24 * time.Hour)
+	post("real_renewal", samePeriodPayload(nextPeriodEnd, now.Add(-2*time.Second)), 204)
+	account("Plus", "active", 10, false)
+	var storedReset, storedPeriodEnd time.Time
+	if err := pool.QueryRow(t.Context(), `SELECT ai_credits_next_reset_at, ai_credits_period_end FROM users WHERE id=$1`, user).Scan(&storedReset, &storedPeriodEnd); err != nil {
+		t.Fatal(err)
+	}
+	if !storedPeriodEnd.Equal(nextPeriodEnd) {
+		t.Fatalf("expected ai_credits_period_end=%v, got %v", nextPeriodEnd, storedPeriodEnd)
+	}
+	if !storedReset.After(now.Add(27*24*time.Hour)) || !storedReset.Before(now.Add(33*24*time.Hour)) {
+		t.Fatalf("expected monthly stepped ai_credits_next_reset_at (~1 month after %v), got %v", now, storedReset)
+	}
+
+	// Cancel at period end preserves remaining balance, then un-canceling in the same period
+	// preserves credits without double-granting.
+	exec(`UPDATE users SET ai_credits_remaining=3 WHERE id=$1`, user)
+	cancelPendingBody := func(cancel bool, periodEnd, at time.Time) []byte {
+		body, err := json.Marshal(map[string]any{"type": "subscription.updated", "timestamp": at,
+			"data": map[string]any{"subscription_id": newSub, "product_id": "prod_plus", "status": "active",
+				"cancel_at_next_billing_date": cancel, "next_billing_date": periodEnd,
+				"metadata": map[string]string{"drawbit_user_id": user},
+				"customer": map[string]string{"customer_id": customer, "email": email},
+			}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return body
+	}
+	post("schedule_cancel", cancelPendingBody(true, nextPeriodEnd, now.Add(-time.Second)), 204)
+	account("Plus", "active", 3, true)
+	post("uncancel_same_period", cancelPendingBody(false, nextPeriodEnd, now.Add(-500*time.Millisecond)), 204)
+	account("Plus", "active", 3, false)
+
+	// Final cancellation followed by a stale renewal must stay canceled with 0 credits.
+	finalCancelAt := now.Add(-100 * time.Millisecond)
+	post("final_cancel", payload("cancelled", "cancelled", "prod_plus", user, newSub, finalCancelAt, true), 204)
+	account("Free", "canceled", 0, false)
+	post("stale_renew_after_cancel", samePeriodPayload(now.Add(90*24*time.Hour), finalCancelAt.Add(-time.Second)), 204)
+	account("Free", "canceled", 0, false)
+	post("tie_renew_after_cancel", samePeriodPayload(now.Add(90*24*time.Hour), finalCancelAt), 204)
+	account("Free", "canceled", 0, false)
+
+	// Starting a brand-new subscription AFTER the prior canceled cycle already expired grants fresh credits.
+	exec(`UPDATE users SET ai_credits_next_reset_at=$2, ai_credits_period_end=$2, ai_credits_cycle_anchor=$2 WHERE id=$1`,
+		user, now.Add(-24*time.Hour))
+	returnedSub := "ret_" + sub
+	returnedEnd := now.Add(30 * 24 * time.Hour)
+	returnedBody, err := json.Marshal(map[string]any{"type": "subscription.active", "timestamp": now,
+		"data": map[string]any{"subscription_id": returnedSub, "product_id": "prod_plus", "status": "active",
+			"cancel_at_next_billing_date": false, "next_billing_date": returnedEnd,
+			"metadata": map[string]string{"drawbit_user_id": user},
+			"customer": map[string]string{"customer_id": customer, "email": email},
+		}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	post("resubscribe_after_expiry", returnedBody, 204)
 	account("Plus", "active", 10, false)
 }

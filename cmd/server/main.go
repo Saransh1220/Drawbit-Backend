@@ -112,6 +112,7 @@ func main() {
 	go canvasModule.RunIdleCheckpoints(checkpointContext)
 	go canvasModule.RunStudioCleanup(checkpointContext)
 	go canvasModule.RunAssetCleanup(checkpointContext)
+	go aiModule.RunReceiptCleanup(checkpointContext)
 	router := gateway.NewRouter(gateway.RouterDeps{
 		Config:             cfg,
 		Logger:             logger,

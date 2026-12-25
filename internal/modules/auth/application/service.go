@@ -165,11 +165,13 @@ func (s *AuthService) GetUserProfile(ctx context.Context, userID string) (*domai
 	if err != nil || user == nil {
 		return nil, appErrors.NewNotFound("user")
 	}
+	user.PopulateAICreditsResetAt(time.Now().UTC())
 	return user, nil
 }
 
 // Helper to create an access token and refresh token record.
 func (s *AuthService) createSession(ctx context.Context, user *domain.User) (*AuthResult, error) {
+	user.PopulateAICreditsResetAt(time.Now().UTC())
 	accessToken, expiresAt, err := s.tokenService.GenerateAccessToken(user)
 	if err != nil {
 		return nil, appErrors.NewInternal("failed to issue access token", err)

@@ -25,7 +25,7 @@ const userColumns = `
 	id, email, display_name, password_hash, avatar_url, is_anonymous, is_admin, 
 	subscription_tier, subscription_status, dodo_customer_id, dodo_subscription_id, 
 	dodo_product_id, dodo_checkout_session_id, cancel_at_period_end, current_period_end, 
-	ai_credits_remaining, ai_credits_limit, ai_credits_reset_month, ai_credits_updated_at, 
+	ai_credits_remaining, ai_credits_limit, ai_credits_reset_month, ai_credits_next_reset_at, ai_credits_cycle_anchor, ai_credits_updated_at, 
 	ai_last_used_at, created_at, updated_at
 `
 
@@ -35,7 +35,7 @@ func (r *PostgresUserRepository) scanUser(row pgx.Row) (*domain.User, error) {
 		&u.ID, &u.Email, &u.DisplayName, &u.PasswordHash, &u.AvatarURL, &u.IsAnonymous, &u.IsAdmin,
 		&u.SubscriptionTier, &u.SubscriptionStatus, &u.DodoCustomerID, &u.DodoSubscriptionID,
 		&u.DodoProductID, &u.DodoCheckoutSessionID, &u.CancelAtPeriodEnd, &u.CurrentPeriodEnd,
-		&u.AICreditsRemaining, &u.AICreditsLimit, &u.AICreditsResetMonth, &u.AICreditsUpdatedAt,
+		&u.AICreditsRemaining, &u.AICreditsLimit, &u.AICreditsResetMonth, &u.AICreditsNextResetAt, &u.AICreditsCycleAnchor, &u.AICreditsUpdatedAt,
 		&u.AILastUsedAt, &u.CreatedAt, &u.UpdatedAt,
 	)
 	if err != nil {

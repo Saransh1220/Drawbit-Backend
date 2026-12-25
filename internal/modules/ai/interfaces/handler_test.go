@@ -261,3 +261,73 @@ func TestCapabilitiesAndTranscribeHandler(t *testing.T) {
 		t.Fatalf("unexpected 200 transcribe response: %d %s", rec.Code, rec.Body.String())
 	}
 }
+
+type streamFailStore struct {
+	stubStore
+	completeErr error
+}
+
+func (s streamFailStore) Complete(context.Context, string, string, string, int, domain.GenerateResponse, time.Time) (domain.CreditState, error) {
+	return domain.CreditState{}, s.completeErr
+}
+
+type streamStubGen struct{}
+
+func (streamStubGen) Generate(context.Context, domain.ProviderRequest) (domain.ProviderResponse, error) {
+	return domain.ProviderResponse{}, nil
+}
+
+func (streamStubGen) Stream(_ context.Context, _ domain.ProviderRequest, emit func(string) error) (domain.ProviderResponse, error) {
+	if err := emit("hello"); err != nil {
+		return domain.ProviderResponse{}, err
+	}
+	return domain.ProviderResponse{Content: "hello", FinishReason: "stop"}, nil
+}
+
+func TestStreamRetryAfterBoundAndMidStreamFailureCodes(t *testing.T) {
+	cfg := config.AIConfig{
+		Enabled:                 true,
+		OpenRouterAPIKey:        "k",
+		OpenRouterModel:         "openrouter/free",
+		MaxOutputTokensDiagram:  1000,
+		MaxOutputTokensSketch:   1000,
+		MaxOutputTokensNodeDocs: 1000,
+		RequestDeadline:         5 * time.Second,
+		ProviderTimeout:         3 * time.Second,
+	}
+	mount := func(svc *application.Service) http.Handler {
+		h := NewHandler(svc)
+		r := chi.NewRouter()
+		h.RegisterRoutes(r, func(next http.Handler) http.Handler {
+			return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), auth.ContextKeyUserID, "user-1")))
+			})
+		})
+		return r
+	}
+
+	// Pre-stream 429 on /ai/stream bounds Retry-After to 3600.
+	limitedSvc := application.NewService(cfg, 10, streamStubGen{}, stubStore{}, stubLimiter{err: domain.ErrRateLimited(domain.CodeRateLimited, "wait"), retry: 9999 * time.Second})
+	limitedRouter := mount(limitedSvc)
+	req := httptest.NewRequest(http.MethodPost, "/ai/stream", strings.NewReader(`{"requestId":"550e8400-e29b-41d4-a716-446655440000","mode":"diagram","prompt":"hi"}`))
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	limitedRouter.ServeHTTP(rec, req)
+	if rec.Code != http.StatusTooManyRequests || rec.Header().Get("Retry-After") != "3600" {
+		t.Fatalf("expected bounded Retry-After=3600 on stream 429, got %d %q", rec.Code, rec.Header().Get("Retry-After"))
+	}
+
+	// Mid-stream AI_CREDITS_EXHAUSTED forwards safe code, message, and creditsResetAt details.
+	resetAt := time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC)
+	svc := application.NewService(cfg, 10, streamStubGen{}, streamFailStore{completeErr: domain.ErrCreditsExhausted(10, resetAt)}, stubLimiter{})
+	r := mount(svc)
+	body := `{"requestId":"550e8400-e29b-41d4-a716-446655440000","mode":"node_docs","prompt":"Explain","selectedNodeIds":["n1"],"nodes":[{"id":"n1","label":"API","type":"rectangle"}]}`
+	req = httptest.NewRequest(http.MethodPost, "/ai/stream", strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	rec = httptest.NewRecorder()
+	r.ServeHTTP(rec, req)
+	respBody := rec.Body.String()
+	if !strings.Contains(respBody, `"code":"AI_CREDITS_EXHAUSTED"`) || !strings.Contains(respBody, `"creditsResetAt":"2027-01-01T00:00:00Z"`) {
+		t.Fatalf("expected AI_CREDITS_EXHAUSTED with creditsResetAt in SSE failed frame, got: %s", respBody)
+	}
+}

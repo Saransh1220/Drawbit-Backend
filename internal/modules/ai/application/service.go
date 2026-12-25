@@ -192,6 +192,7 @@ func (s *Service) generate(ctx context.Context, userID string, rawReq domain.Gen
 		resp := *admission.ReplayResponse
 		resp.CreditsRemaining = admission.Credits.Remaining
 		resp.CreditsLimit = admission.Credits.Limit
+		resp.CreditsResetAt = creditResetPtr(admission.Credits.ResetAt)
 		s.logOutcome(req.RequestID, req.Mode, started, "replay", http.StatusOK, false, true)
 		return GenerateOutcome{Response: resp, Replay: true}, nil
 	}
@@ -296,8 +297,17 @@ func (s *Service) generate(ctx context.Context, userID string, rawReq domain.Gen
 
 	validated.CreditsRemaining = credits.Remaining
 	validated.CreditsLimit = credits.Limit
+	validated.CreditsResetAt = creditResetPtr(credits.ResetAt)
 	s.logOutcome(req.RequestID, req.Mode, started, "completed", http.StatusOK, false, false, compStats)
 	return GenerateOutcome{Response: validated}, nil
+}
+
+func creditResetPtr(ts time.Time) *time.Time {
+	if ts.IsZero() {
+		return nil
+	}
+	u := ts.UTC()
+	return &u
 }
 
 func (s *Service) failBestEffort(userID, requestID, code string) {

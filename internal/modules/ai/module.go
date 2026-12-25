@@ -1,7 +1,9 @@
 package ai
 
 import (
+	"context"
 	"log/slog"
+	"time"
 
 	"github.com/drawbit/backend/internal/modules/ai/application"
 	"github.com/drawbit/backend/internal/modules/ai/infrastructure"
@@ -17,6 +19,7 @@ type Module struct {
 	Service           *application.Service
 	TranscribeService *application.TranscribeService
 	Store             *infrastructure.PostgresStore
+	logger            *slog.Logger
 }
 
 func NewModule(pool *pgxpool.Pool, redisClient *redis.Client, cfg *config.Config, keyring *crypto.Keyring, logger *slog.Logger, opts ...application.Option) *Module {
@@ -54,5 +57,28 @@ func NewModule(pool *pgxpool.Pool, redisClient *redis.Client, cfg *config.Config
 		Service:           service,
 		TranscribeService: transcribeService,
 		Store:             store,
+		logger:            logger,
+	}
+}
+
+// RunReceiptCleanup periodically clears expired replay payloads and old AI generation receipts.
+func (m *Module) RunReceiptCleanup(ctx context.Context) {
+	if m == nil || m.Store == nil {
+		return
+	}
+	ticker := time.NewTicker(5 * time.Minute)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			batch, cancel := context.WithTimeout(ctx, 5*time.Second)
+			err := m.Store.PurgeExpired(batch, time.Now().UTC())
+			cancel()
+			if err != nil && ctx.Err() == nil && m.logger != nil {
+				m.logger.Warn("ai receipt cleanup failed")
+			}
+		}
 	}
 }

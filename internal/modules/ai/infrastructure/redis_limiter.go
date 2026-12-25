@@ -12,9 +12,24 @@ import (
 )
 
 const (
-	aiSingleFlightTTL = 35 * time.Second
-	aiConcurrencyTTL  = 35 * time.Second
+	// Keep Redis single-flight/concurrency leases at least as long as PostgreSQL's
+	// pending lease (60s), so Nib (48s) and detailed notes (42s) never expire mid-flight.
+	minAILeaseTTL       = domain.PendingLeaseTTL
+	aiLeaseHeadroom     = 12 * time.Second
+	maxModeDeadlineHint = 48 * time.Second
 )
+
+func leaseTTLForConfig(cfg config.AIConfig) time.Duration {
+	effectiveDeadline := cfg.RequestDeadline
+	if effectiveDeadline < maxModeDeadlineHint {
+		effectiveDeadline = maxModeDeadlineHint
+	}
+	ttl := effectiveDeadline + aiLeaseHeadroom
+	if ttl < minAILeaseTTL {
+		return minAILeaseTTL
+	}
+	return ttl
+}
 
 var acquireLua = redis.NewScript(`
 local userSlotKey   = KEYS[1]
@@ -119,12 +134,13 @@ func (l *RedisLimiter) Acquire(ctx context.Context, userID string) (func(), time
 	userHourKey := fmt.Sprintf("ai:rl:u:%s:h:%s", userID, hourBucket)
 	globalMinKey := fmt.Sprintf("ai:rl:global:m:%s", minuteBucket)
 	memberID := uuid.NewString()
+	leaseTTL := leaseTTLForConfig(l.cfg)
 
 	res, err := acquireLua.Run(ctx, l.client,
 		[]string{userSlotKey, concKey, userMinKey, userHourKey, globalMinKey},
 		now.UnixMilli(),
-		aiSingleFlightTTL.Milliseconds(),
-		aiConcurrencyTTL.Milliseconds(),
+		leaseTTL.Milliseconds(),
+		leaseTTL.Milliseconds(),
 		l.cfg.GlobalConcurrency,
 		l.cfg.PerAccountPerMinute,
 		l.cfg.PerAccountPerHour,

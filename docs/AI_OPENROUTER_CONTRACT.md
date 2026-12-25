@@ -30,6 +30,9 @@ Always includes:
 - `requestId` (string)
 - `creditsRemaining` (int, confirmed current balance from PostgreSQL)
 - `creditsLimit` (int, monthly Plus credit limit)
+- `creditsResetAt` (RFC 3339 UTC timestamp, optional; next billing-cycle credit reset date from Dodo `next_billing_date`, stepped monthly without day drift for annual plans, or start of the next UTC month for legacy/manual Plus accounts; omitted when `cancelAtPeriodEnd` is true)
+
+Authenticated user profiles (`GET /api/v1/auth/me` and auth session responses) also include `aiCreditsResetAt` for active or trialing non-anonymous Plus accounts.
 
 Mode-specific fields:
 - `diagram`: `mermaid` (string), optional `markdown` (string), optional `answer` (string), optional `links` (`[]`).
@@ -57,7 +60,8 @@ Mode-specific fields:
 
 ## Retention & Lock Order
 
-- **Pending lease TTL**: `35s` (exceeds server deadline; releases crashed workers safely).
+- **Pending lease TTL**: `60s` in PostgreSQL; Redis single-flight and concurrency leases use `max(60s, max(AI_REQUEST_DEADLINE, 48s) + 12s)` so Nib (`48s`) and detailed notes (`42s`) never outlive their admission slot.
+- **Background cleanup**: `ai.Module.RunReceiptCleanup` runs every 5 minutes to clear expired replay payloads and delete expired receipt rows.
 - **Encrypted replay payload TTL**: `5m` (sealed with AES-256-GCM via `crypto.Keyring` when configured; AAD `drawbit:ai:replay:v1:<userId>:<requestId>`). Plaintext prompts and outputs are never persisted.
 - **Minimal receipt TTL**: `24h` (prevents duplicate debits after replay payload expiry).
 - **Shared lock order**: Always lock `users` (`FOR UPDATE`) first, then `ai_generation_requests` (`FOR UPDATE`).
@@ -68,7 +72,7 @@ Mode-specific fields:
 | --- | --- | --- |
 | 400 | `AI_INVALID_REQUEST` | Invalid JSON, unknown field, invalid UUID, or bound violation |
 | 401 | `UNAUTHORIZED` | Missing/invalid/expired JWT or missing account |
-| 402 | `AI_CREDITS_EXHAUSTED` | Active Plus account has 0 available monthly credits |
+| 402 | `AI_CREDITS_EXHAUSTED` | Active Plus account has 0 available monthly credits (`details`: `creditsRemaining`, `creditsLimit`, `creditsResetAt`) |
 | 403 | `AI_PLUS_REQUIRED` | Guest, Free, Team, or inactive/past-due/canceled Plus account |
 | 409 | `AI_REQUEST_IN_PROGRESS` | Concurrent duplicate `requestId` still holds an active lease |
 | 409 | `AI_REQUEST_CONFLICT` | Same `requestId` reused with a different canonical input fingerprint |
