@@ -225,6 +225,13 @@ func canonicalizeNibComponents(nib *domain.NibResult, idx *CatalogIndex) Compone
 			nib.Ops[i].ComponentID = rewrite(nib.Ops[i].ComponentID)
 		}
 	}
+	if nib.PlaygroundGraph != nil {
+		for i := range nib.PlaygroundGraph.Scenario.Nodes {
+			if nib.PlaygroundGraph.Scenario.Nodes[i].ComponentRef != "" {
+				nib.PlaygroundGraph.Scenario.Nodes[i].ComponentRef = rewrite(nib.PlaygroundGraph.Scenario.Nodes[i].ComponentRef)
+			}
+		}
+	}
 
 	stats.Resolved = sortedBoundedKeys(resolvedSet, maxLoggedComponentRefs)
 	stats.Missed = sortedBoundedKeys(missedSet, maxLoggedComponentRefs)

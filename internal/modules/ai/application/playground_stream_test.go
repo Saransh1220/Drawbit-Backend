@@ -123,7 +123,10 @@ func TestStreamPlaygroundCapabilityGateAndToolAllowlist(t *testing.T) {
 	if err != nil {
 		t.Fatalf("expected playground stream success, got %v", err)
 	}
-	if len(gen.seenTools) != 2 || gen.seenTools[0] != domain.ToolProposeCheckoutPlayground || gen.seenTools[1] != domain.ToolAskClarification {
+	if len(gen.seenTools) != 4 {
+		t.Fatalf("expected 4 playground tools on blank canvas, got %v", gen.seenTools)
+	}
+	if gen.seenTools[0] != domain.ToolProposeCheckoutPlayground || gen.seenTools[1] != domain.ToolProposePlayground || gen.seenTools[2] != domain.ToolProposePlaygroundPatch || gen.seenTools[3] != domain.ToolAskClarification {
 		t.Fatalf("unexpected tools exposed in playground mode: %v", gen.seenTools)
 	}
 	if outcome.Response.Nib == nil || outcome.Response.Nib.Playground == nil {

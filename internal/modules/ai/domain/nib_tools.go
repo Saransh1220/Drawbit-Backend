@@ -85,19 +85,22 @@ func decodeStrictArgs(raw string, dst any) error {
 
 // NibToolTurn holds accumulated validated state while applying one or more tool calls in a single turn.
 type NibToolTurn struct {
-	Req           GenerateRequest
-	State         *NibAliasState
-	Title         string
-	Subtitle      string
-	Mermaid       string
-	Steps         []NibStep
-	Ops           []NibOperation
-	Playground    *PlaygroundBlueprint
-	AnswerParts   []string
-	SuggestedNote *NibSuggestedNote
-	Clarification *NibClarification
-	HasDiagram    bool
-	HasMutation   bool
+	Req               GenerateRequest
+	State             *NibAliasState
+	Title             string
+	Subtitle          string
+	Mermaid           string
+	Steps             []NibStep
+	Ops               []NibOperation
+	Playground        *PlaygroundBlueprint
+	PlaygroundGraph   *ProposePlaygroundResult
+	PlaygroundMapping *MapPlaygroundSelectionResult
+	PlaygroundPatch   *ProposePlaygroundPatchResult
+	AnswerParts       []string
+	SuggestedNote     *NibSuggestedNote
+	Clarification     *NibClarification
+	HasDiagram        bool
+	HasMutation       bool
 }
 
 func NewNibToolTurn(req GenerateRequest) *NibToolTurn {
@@ -165,10 +168,81 @@ func (t *NibToolTurn) applyNodesAndEdges(nodes []NibNodeWire, edges []NibEdgeWir
 func (t *NibToolTurn) ApplyCall(call ToolCall) error {
 	if t.Req.NibIntent == NibIntentPlayground &&
 		call.Name != ToolProposeCheckoutPlayground &&
+		call.Name != ToolProposePlayground &&
+		call.Name != ToolMapPlaygroundSelection &&
+		call.Name != ToolProposePlaygroundPatch &&
 		call.Name != ToolAskClarification {
 		return ErrProviderInvalidOutput("Nib requested an action not allowed in Design Playground mode.")
 	}
 	switch call.Name {
+	case ToolProposePlayground:
+		if t.Req.NibIntent != NibIntentPlayground {
+			return ErrProviderInvalidOutput("Design Playground proposals require playground intent.")
+		}
+		if t.Clarification != nil || t.Playground != nil || t.PlaygroundGraph != nil || t.PlaygroundMapping != nil || t.PlaygroundPatch != nil {
+			return ErrProviderInvalidOutput("Nib proposed conflicting playground actions in one turn.")
+		}
+		var args ProposePlaygroundArgs
+		if err := decodeStrictArgs(call.Arguments, &args); err != nil {
+			return err
+		}
+		scenario, err := ValidatePlaygroundScenarioGraph(PlaygroundScenarioGraph{
+			Version: PlaygroundScenarioVersion,
+			ID:      args.ID,
+			Title:   args.Title,
+			Nodes:   args.Nodes,
+			Edges:   args.Edges,
+			Faults:  args.Faults,
+		})
+		if err != nil {
+			return err
+		}
+		t.PlaygroundGraph = &ProposePlaygroundResult{
+			Scenario:    scenario,
+			Assumptions: validateAssumptions(args.Assumptions),
+		}
+		t.Title = scenario.Title
+		t.HasDiagram = true
+		t.HasMutation = true
+		return t.appendAnswer(args.Answer)
+
+	case ToolMapPlaygroundSelection:
+		if t.Req.NibIntent != NibIntentPlayground {
+			return ErrProviderInvalidOutput("Design Playground mapping requires playground intent.")
+		}
+		if t.Clarification != nil || t.Playground != nil || t.PlaygroundGraph != nil || t.PlaygroundMapping != nil || t.PlaygroundPatch != nil {
+			return ErrProviderInvalidOutput("Nib proposed conflicting playground actions in one turn.")
+		}
+		var args MapPlaygroundSelectionArgs
+		if err := decodeStrictArgs(call.Arguments, &args); err != nil {
+			return err
+		}
+		mapped, err := validatePlaygroundMapping(t.Req, args)
+		if err != nil {
+			return err
+		}
+		t.PlaygroundMapping = mapped
+		t.HasMutation = true
+		return t.appendAnswer(args.Answer)
+
+	case ToolProposePlaygroundPatch:
+		if t.Req.NibIntent != NibIntentPlayground {
+			return ErrProviderInvalidOutput("Design Playground patch requires playground intent.")
+		}
+		if t.Clarification != nil || t.Playground != nil || t.PlaygroundGraph != nil || t.PlaygroundMapping != nil || t.PlaygroundPatch != nil {
+			return ErrProviderInvalidOutput("Nib proposed conflicting playground actions in one turn.")
+		}
+		var args ProposePlaygroundPatchArgs
+		if err := decodeStrictArgs(call.Arguments, &args); err != nil {
+			return err
+		}
+		patch, err := validatePlaygroundPatch(args)
+		if err != nil {
+			return err
+		}
+		t.PlaygroundPatch = patch
+		t.HasMutation = true
+		return t.appendAnswer(args.Answer)
 	case ToolProposeCheckoutPlayground:
 		if t.Req.NibIntent != NibIntentPlayground {
 			return ErrProviderInvalidOutput("Design Playground proposals require playground intent.")
@@ -452,20 +526,23 @@ func CompleteNibToolTurn(req GenerateRequest, content string, calls []ToolCall) 
 		}
 	}
 	answer := strings.Join(unique, "\n\n")
-	if answer == "" && len(turn.Ops) == 0 && turn.Mermaid == "" && turn.Playground == nil && turn.Clarification == nil {
+	if answer == "" && len(turn.Ops) == 0 && turn.Mermaid == "" && turn.Playground == nil && turn.PlaygroundGraph == nil && turn.PlaygroundMapping == nil && turn.PlaygroundPatch == nil && turn.Clarification == nil {
 		return nil, ErrProviderInvalidOutput("Nib did not return an answer or action.")
 	}
 
 	return &NibResult{
-		Version:       NibProtocolVersion,
-		Title:         turn.Title,
-		Subtitle:      turn.Subtitle,
-		Mermaid:       turn.Mermaid,
-		Steps:         turn.Steps,
-		Answer:        answer,
-		Ops:           turn.Ops,
-		Playground:    turn.Playground,
-		SuggestedNote: turn.SuggestedNote,
-		Clarification: turn.Clarification,
+		Version:           NibProtocolVersion,
+		Title:             turn.Title,
+		Subtitle:          turn.Subtitle,
+		Mermaid:           turn.Mermaid,
+		Steps:             turn.Steps,
+		Answer:            answer,
+		Ops:               turn.Ops,
+		Playground:        turn.Playground,
+		PlaygroundGraph:   turn.PlaygroundGraph,
+		PlaygroundMapping: turn.PlaygroundMapping,
+		PlaygroundPatch:   turn.PlaygroundPatch,
+		SuggestedNote:     turn.SuggestedNote,
+		Clarification:     turn.Clarification,
 	}, nil
 }

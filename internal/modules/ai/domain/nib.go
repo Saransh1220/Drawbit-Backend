@@ -126,17 +126,20 @@ type NibSuggestedNote struct {
 }
 
 type NibResult struct {
-	Version       int                  `json:"version"`
-	Title         string               `json:"title,omitempty"`
-	Subtitle      string               `json:"subtitle,omitempty"`
-	Mermaid       string               `json:"mermaid,omitempty"`
-	Steps         []NibStep            `json:"steps"`
-	Answer        string               `json:"answer"`
-	Coverage      string               `json:"coverage,omitempty"`
-	Ops           []NibOperation       `json:"ops"`
-	Playground    *PlaygroundBlueprint `json:"playground,omitempty"`
-	SuggestedNote *NibSuggestedNote    `json:"suggestedNote,omitempty"`
-	Clarification *NibClarification    `json:"clarification,omitempty"`
+	Version           int                           `json:"version"`
+	Title             string                        `json:"title,omitempty"`
+	Subtitle          string                        `json:"subtitle,omitempty"`
+	Mermaid           string                        `json:"mermaid,omitempty"`
+	Steps             []NibStep                     `json:"steps"`
+	Answer            string                        `json:"answer"`
+	Coverage          string                        `json:"coverage,omitempty"`
+	Ops               []NibOperation                `json:"ops"`
+	Playground        *PlaygroundBlueprint          `json:"playground,omitempty"`
+	PlaygroundGraph   *ProposePlaygroundResult      `json:"playgroundGraph,omitempty"`
+	PlaygroundMapping *MapPlaygroundSelectionResult `json:"playgroundMapping,omitempty"`
+	PlaygroundPatch   *ProposePlaygroundPatchResult `json:"playgroundPatch,omitempty"`
+	SuggestedNote     *NibSuggestedNote             `json:"suggestedNote,omitempty"`
+	Clarification     *NibClarification             `json:"clarification,omitempty"`
 }
 
 type NibFocusWire struct {

@@ -1,0 +1,101 @@
+{
+  "version": 2,
+  "valid": [
+    {
+      "name": "image upload pipeline",
+      "scenario": {
+        "version": 2,
+        "id": "upload-pipeline",
+        "title": "Image upload pipeline",
+        "nodes": [
+          {
+            "id": "client",
+            "label": "Web client",
+            "profileRef": "workload_source@1",
+            "componentRef": "web-client",
+            "params": { "mode": "fixed", "ratePerSec": 4, "durationMs": 5000 }
+          },
+          {
+            "id": "queue",
+            "label": "Upload queue",
+            "profileRef": "queue@1",
+            "componentRef": "message-queue",
+            "params": { "capacity": 10 }
+          },
+          {
+            "id": "worker",
+            "label": "Resize worker",
+            "profileRef": "worker@1",
+            "componentRef": "worker-service",
+            "params": { "replicas": 2, "processingDelayMs": 400 }
+          },
+          {
+            "id": "done",
+            "label": "Stored",
+            "profileRef": "sink@1",
+            "params": { "outcome": "succeeded" }
+          }
+        ],
+        "edges": [
+          { "id": "e1", "from": { "nodeId": "client", "port": "out" }, "to": { "nodeId": "queue", "port": "in" } },
+          { "id": "e2", "from": { "nodeId": "queue", "port": "out" }, "to": { "nodeId": "worker", "port": "in" } },
+          { "id": "e3", "from": { "nodeId": "worker", "port": "out" }, "to": { "nodeId": "done", "port": "in" } }
+        ]
+      }
+    }
+  ],
+  "invalid": [
+    {
+      "name": "unsupported schema version",
+      "scenario": {
+        "version": 9,
+        "id": "bad-ver",
+        "title": "Bad version",
+        "nodes": [{ "id": "s1", "label": "S", "profileRef": "sink@1" }],
+        "edges": []
+      }
+    },
+    {
+      "name": "unknown profile ref",
+      "scenario": {
+        "version": 2,
+        "id": "bad-profile",
+        "title": "Bad profile",
+        "nodes": [{ "id": "s1", "label": "S", "profileRef": "eval_js@1" }],
+        "edges": []
+      }
+    },
+    {
+      "name": "script injection in node label",
+      "scenario": {
+        "version": 2,
+        "id": "xss",
+        "title": "Bad label",
+        "nodes": [{ "id": "s1", "label": "<script>alert(1)</script>", "profileRef": "sink@1" }],
+        "edges": []
+      }
+    },
+    {
+      "name": "external url in title",
+      "scenario": {
+        "version": 2,
+        "id": "ext-url",
+        "title": "Fetch https://evil.example",
+        "nodes": [{ "id": "s1", "label": "S", "profileRef": "sink@1" }],
+        "edges": []
+      }
+    },
+    {
+      "name": "edge referencing missing node",
+      "scenario": {
+        "version": 2,
+        "id": "dangling",
+        "title": "Dangling edge",
+        "nodes": [{ "id": "s1", "label": "S", "profileRef": "sink@1" }],
+        "edges": [
+          { "id": "e1", "from": { "nodeId": "s1", "port": "out" }, "to": { "nodeId": "missing", "port": "in" } }
+        ]
+      }
+    }
+  ]
+}
