@@ -151,6 +151,7 @@ const (
 type AIConfig struct {
 	Enabled                 bool
 	NibEnabled              bool
+	PlaygroundEnabled       bool
 	Provider                string
 	OpenRouterAPIKey        string
 	OpenRouterModel         string
@@ -295,6 +296,10 @@ func Load() (*Config, error) {
 	if err != nil {
 		return nil, fmt.Errorf("DRAWBIT_NIB_ENABLED must be a boolean")
 	}
+	playgroundEnabled, err := strconv.ParseBool(getEnv("DRAWBIT_PLAYGROUND_ENABLED", "false"))
+	if err != nil {
+		return nil, fmt.Errorf("DRAWBIT_PLAYGROUND_ENABLED must be a boolean")
+	}
 	aiReasoningEnabled, err := strconv.ParseBool(getEnv("OPENROUTER_REASONING_ENABLED", "false"))
 	if err != nil {
 		return nil, fmt.Errorf("OPENROUTER_REASONING_ENABLED must be a boolean")
@@ -353,6 +358,7 @@ func Load() (*Config, error) {
 		AI: AIConfig{
 			Enabled:                 aiEnabled,
 			NibEnabled:              nibEnabled,
+			PlaygroundEnabled:       playgroundEnabled,
 			Provider:                strings.ToLower(strings.TrimSpace(getEnv("AI_PROVIDER", AIProviderOpenRouter))),
 			OpenRouterAPIKey:        strings.TrimSpace(getEnv("OPENROUTER_API_KEY", "")),
 			OpenRouterModel:         strings.TrimSpace(getEnv("OPENROUTER_MODEL", "")),

@@ -126,16 +126,17 @@ type NibSuggestedNote struct {
 }
 
 type NibResult struct {
-	Version       int               `json:"version"`
-	Title         string            `json:"title,omitempty"`
-	Subtitle      string            `json:"subtitle,omitempty"`
-	Mermaid       string            `json:"mermaid,omitempty"`
-	Steps         []NibStep         `json:"steps"`
-	Answer        string            `json:"answer"`
-	Coverage      string            `json:"coverage,omitempty"`
-	Ops           []NibOperation    `json:"ops"`
-	SuggestedNote *NibSuggestedNote `json:"suggestedNote,omitempty"`
-	Clarification *NibClarification `json:"clarification,omitempty"`
+	Version       int                  `json:"version"`
+	Title         string               `json:"title,omitempty"`
+	Subtitle      string               `json:"subtitle,omitempty"`
+	Mermaid       string               `json:"mermaid,omitempty"`
+	Steps         []NibStep            `json:"steps"`
+	Answer        string               `json:"answer"`
+	Coverage      string               `json:"coverage,omitempty"`
+	Ops           []NibOperation       `json:"ops"`
+	Playground    *PlaygroundBlueprint `json:"playground,omitempty"`
+	SuggestedNote *NibSuggestedNote    `json:"suggestedNote,omitempty"`
+	Clarification *NibClarification    `json:"clarification,omitempty"`
 }
 
 type NibFocusWire struct {
@@ -203,8 +204,8 @@ func validateNibRequest(req GenerateRequest) (GenerateRequest, error) {
 	if req.NibScope != NibScopeSelection && req.NibScope != NibScopeCanvas {
 		return GenerateRequest{}, ErrInvalidRequest("nibScope must be selection or canvas.")
 	}
-	if req.NibIntent != "" && req.NibIntent != NibIntentExplain && req.NibIntent != NibIntentEdit {
-		return GenerateRequest{}, ErrInvalidRequest("Nib intent must be explain or edit.")
+	if req.NibIntent != "" && req.NibIntent != NibIntentExplain && req.NibIntent != NibIntentEdit && req.NibIntent != NibIntentPlayground {
+		return GenerateRequest{}, ErrInvalidRequest("Nib intent must be explain, edit, or playground.")
 	}
 	if req.Prompt == "" {
 		return GenerateRequest{}, ErrInvalidRequest("prompt is required for Nib mode.")

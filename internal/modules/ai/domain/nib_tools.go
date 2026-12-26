@@ -92,6 +92,7 @@ type NibToolTurn struct {
 	Mermaid       string
 	Steps         []NibStep
 	Ops           []NibOperation
+	Playground    *PlaygroundBlueprint
 	AnswerParts   []string
 	SuggestedNote *NibSuggestedNote
 	Clarification *NibClarification
@@ -162,7 +163,46 @@ func (t *NibToolTurn) applyNodesAndEdges(nodes []NibNodeWire, edges []NibEdgeWir
 
 // ApplyCall validates a single tool call against turn invariants and mutates t atomically on success.
 func (t *NibToolTurn) ApplyCall(call ToolCall) error {
+	if t.Req.NibIntent == NibIntentPlayground &&
+		call.Name != ToolProposeCheckoutPlayground &&
+		call.Name != ToolAskClarification {
+		return ErrProviderInvalidOutput("Nib requested an action not allowed in Design Playground mode.")
+	}
 	switch call.Name {
+	case ToolProposeCheckoutPlayground:
+		if t.Req.NibIntent != NibIntentPlayground {
+			return ErrProviderInvalidOutput("Design Playground proposals require playground intent.")
+		}
+		if t.Clarification != nil {
+			return ErrProviderInvalidOutput("Nib cannot combine a playground proposal with a clarification question.")
+		}
+		if t.Playground != nil || t.HasDiagram || t.Mermaid != "" {
+			return ErrProviderInvalidOutput("Nib proposed conflicting playground blueprints in one turn.")
+		}
+		var args ProposeCheckoutPlaygroundArgs
+		if err := decodeStrictArgs(call.Arguments, &args); err != nil {
+			return err
+		}
+		bp, err := ValidatePlaygroundBlueprint(PlaygroundBlueprint{
+			Version:      PlaygroundBlueprintVersion,
+			TemplateKind: PlaygroundTemplateCheckout,
+			Title:        args.Title,
+			Config: PlaygroundTemplateConfig{
+				QueueCapacity:     args.QueueCapacity,
+				ProcessingDelayMs: args.ProcessingDelayMs,
+				RetryDelayMs:      args.RetryDelayMs,
+				MaxAttempts:       args.MaxAttempts,
+			},
+		})
+		if err != nil {
+			return err
+		}
+		t.Playground = &bp
+		t.Title = bp.Title
+		t.HasDiagram = true
+		t.HasMutation = true
+		return t.appendAnswer(args.Answer)
+
 	case ToolCreateDiagram:
 		if t.Clarification != nil {
 			return ErrProviderInvalidOutput("Nib cannot combine a diagram with a clarification question.")
@@ -412,7 +452,7 @@ func CompleteNibToolTurn(req GenerateRequest, content string, calls []ToolCall) 
 		}
 	}
 	answer := strings.Join(unique, "\n\n")
-	if answer == "" && len(turn.Ops) == 0 && turn.Mermaid == "" && turn.Clarification == nil {
+	if answer == "" && len(turn.Ops) == 0 && turn.Mermaid == "" && turn.Playground == nil && turn.Clarification == nil {
 		return nil, ErrProviderInvalidOutput("Nib did not return an answer or action.")
 	}
 
@@ -424,6 +464,7 @@ func CompleteNibToolTurn(req GenerateRequest, content string, calls []ToolCall) 
 		Steps:         turn.Steps,
 		Answer:        answer,
 		Ops:           turn.Ops,
+		Playground:    turn.Playground,
 		SuggestedNote: turn.SuggestedNote,
 		Clarification: turn.Clarification,
 	}, nil

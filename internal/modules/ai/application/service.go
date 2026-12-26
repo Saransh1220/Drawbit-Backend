@@ -99,6 +99,10 @@ func (s *Service) NibEnabled() bool {
 	return s.Enabled() && s.cfg.NibEnabled
 }
 
+func (s *Service) PlaygroundEnabled() bool {
+	return s.NibEnabled() && s.cfg.PlaygroundEnabled
+}
+
 func (s *Service) ProviderName() string {
 	if !s.Enabled() {
 		return ""
@@ -123,6 +127,9 @@ func (s *Service) generate(ctx context.Context, userID string, rawReq domain.Gen
 	}
 
 	if rawReq.Mode == domain.ModeNib && !s.NibEnabled() {
+		return GenerateOutcome{}, domain.ErrDisabled()
+	}
+	if rawReq.Mode == domain.ModeNib && rawReq.NibIntent == domain.NibIntentPlayground && !s.PlaygroundEnabled() {
 		return GenerateOutcome{}, domain.ErrDisabled()
 	}
 	if rawReq.SelectionEdit && (emit == nil || rawReq.Mode != domain.ModeNodeDocs) {

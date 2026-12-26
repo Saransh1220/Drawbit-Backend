@@ -1,0 +1,203 @@
+{
+  "version": 1,
+  "valid": [
+    {
+      "name": "default checkout blueprint",
+      "blueprint": {
+        "version": 1,
+        "templateKind": "checkout_v1",
+        "title": "Checkout sandbox",
+        "config": {
+          "queueCapacity": 5,
+          "processingDelayMs": 600,
+          "retryDelayMs": 2000,
+          "maxAttempts": 3
+        }
+      }
+    },
+    {
+      "name": "minimum allowed bounds",
+      "blueprint": {
+        "version": 1,
+        "templateKind": "checkout_v1",
+        "title": "Tiny retry check",
+        "config": {
+          "queueCapacity": 1,
+          "processingDelayMs": 100,
+          "retryDelayMs": 250,
+          "maxAttempts": 1
+        }
+      }
+    },
+    {
+      "name": "maximum allowed bounds",
+      "blueprint": {
+        "version": 1,
+        "templateKind": "checkout_v1",
+        "title": "Stress queue sandbox",
+        "config": {
+          "queueCapacity": 20,
+          "processingDelayMs": 10000,
+          "retryDelayMs": 30000,
+          "maxAttempts": 8
+        }
+      }
+    }
+  ],
+  "invalid": [
+    {
+      "name": "unsupported version",
+      "blueprint": {
+        "version": 2,
+        "templateKind": "checkout_v1",
+        "title": "Checkout sandbox",
+        "config": {
+          "queueCapacity": 5,
+          "processingDelayMs": 600,
+          "retryDelayMs": 2000,
+          "maxAttempts": 3
+        }
+      }
+    },
+    {
+      "name": "unknown template kind",
+      "blueprint": {
+        "version": 1,
+        "templateKind": "arbitrary_js",
+        "title": "Checkout sandbox",
+        "config": {
+          "queueCapacity": 5,
+          "processingDelayMs": 600,
+          "retryDelayMs": 2000,
+          "maxAttempts": 3
+        }
+      }
+    },
+    {
+      "name": "html tag in title",
+      "blueprint": {
+        "version": 1,
+        "templateKind": "checkout_v1",
+        "title": "<script>alert(1)</script>",
+        "config": {
+          "queueCapacity": 5,
+          "processingDelayMs": 600,
+          "retryDelayMs": 2000,
+          "maxAttempts": 3
+        }
+      }
+    },
+    {
+      "name": "external url in title",
+      "blueprint": {
+        "version": 1,
+        "templateKind": "checkout_v1",
+        "title": "Checkout https://evil.example",
+        "config": {
+          "queueCapacity": 5,
+          "processingDelayMs": 600,
+          "retryDelayMs": 2000,
+          "maxAttempts": 3
+        }
+      }
+    },
+    {
+      "name": "queue capacity below minimum",
+      "blueprint": {
+        "version": 1,
+        "templateKind": "checkout_v1",
+        "title": "Checkout sandbox",
+        "config": {
+          "queueCapacity": 0,
+          "processingDelayMs": 600,
+          "retryDelayMs": 2000,
+          "maxAttempts": 3
+        }
+      }
+    },
+    {
+      "name": "queue capacity above maximum",
+      "blueprint": {
+        "version": 1,
+        "templateKind": "checkout_v1",
+        "title": "Checkout sandbox",
+        "config": {
+          "queueCapacity": 21,
+          "processingDelayMs": 600,
+          "retryDelayMs": 2000,
+          "maxAttempts": 3
+        }
+      }
+    },
+    {
+      "name": "processing delay below minimum",
+      "blueprint": {
+        "version": 1,
+        "templateKind": "checkout_v1",
+        "title": "Checkout sandbox",
+        "config": {
+          "queueCapacity": 5,
+          "processingDelayMs": 50,
+          "retryDelayMs": 2000,
+          "maxAttempts": 3
+        }
+      }
+    },
+    {
+      "name": "retry delay above maximum",
+      "blueprint": {
+        "version": 1,
+        "templateKind": "checkout_v1",
+        "title": "Checkout sandbox",
+        "config": {
+          "queueCapacity": 5,
+          "processingDelayMs": 600,
+          "retryDelayMs": 31000,
+          "maxAttempts": 3
+        }
+      }
+    },
+    {
+      "name": "max attempts above maximum",
+      "blueprint": {
+        "version": 1,
+        "templateKind": "checkout_v1",
+        "title": "Checkout sandbox",
+        "config": {
+          "queueCapacity": 5,
+          "processingDelayMs": 600,
+          "retryDelayMs": 2000,
+          "maxAttempts": 9
+        }
+      }
+    },
+    {
+      "name": "empty title",
+      "blueprint": {
+        "version": 1,
+        "templateKind": "checkout_v1",
+        "title": "   ",
+        "config": {
+          "queueCapacity": 5,
+          "processingDelayMs": 600,
+          "retryDelayMs": 2000,
+          "maxAttempts": 3
+        }
+      }
+    },
+    {
+      "name": "title exceeds max length",
+      "blueprint": {
+        "version": 1,
+        "templateKind": "checkout_v1",
+        "title": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "config": {
+          "queueCapacity": 5,
+          "processingDelayMs": 600,
+          "retryDelayMs": 2000,
+          "maxAttempts": 3
+        }
+      }
+    }
+  ]
+}
