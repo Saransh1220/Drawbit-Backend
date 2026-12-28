@@ -183,9 +183,10 @@ func (c *OpenRouterClient) request(ctx context.Context, req domain.ProviderReque
 		if toolChoice == "" {
 			toolChoice = "auto"
 		}
-		allowParallel := !isGroqGPTOSS
-		parallelTools = &allowParallel
-		if !isGroq {
+		if isGroq {
+			allowParallel := !isGroqGPTOSS
+			parallelTools = &allowParallel
+		} else {
 			providerPrefs = map[string]any{"require_parameters": true}
 		}
 	} else {
@@ -313,7 +314,11 @@ func (c *OpenRouterClient) request(ctx context.Context, req domain.ProviderReque
 	case resp.StatusCode == http.StatusRequestTimeout || resp.StatusCode == http.StatusGatewayTimeout:
 		return domain.ProviderResponse{}, &domain.ProviderError{AppErr: domain.ErrTimeout(), StatusCode: resp.StatusCode}
 	case resp.StatusCode >= 300:
-		return domain.ProviderResponse{}, &domain.ProviderError{AppErr: domain.ErrProviderError(), StatusCode: resp.StatusCode, Reason: fmt.Sprintf("http_%d", resp.StatusCode)}
+		return domain.ProviderResponse{}, &domain.ProviderError{
+			AppErr:     domain.ErrProviderError(),
+			StatusCode: resp.StatusCode,
+			Reason:     classifyUpstreamErrorReason(resp.StatusCode, raw),
+		}
 	}
 
 	if isStream {
@@ -364,4 +369,41 @@ func (c *OpenRouterClient) request(ctx context.Context, req domain.ProviderReque
 		FinishReason: choice.FinishReason,
 		StatusCode:   resp.StatusCode,
 	}, nil
+}
+
+// classifyUpstreamErrorReason returns a bounded allowlisted diagnostic tag for backend logs
+// without ever leaking raw upstream error messages, payloads, or secrets.
+func classifyUpstreamErrorReason(statusCode int, raw []byte) string {
+	base := fmt.Sprintf("http_%d", statusCode)
+	var parsed struct {
+		Error *struct {
+			Code any    `json:"code"`
+			Type string `json:"type"`
+		} `json:"error"`
+	}
+	if json.Unmarshal(raw, &parsed) != nil || parsed.Error == nil {
+		return base
+	}
+	candidate := ""
+	if s, ok := parsed.Error.Code.(string); ok && s != "" {
+		candidate = s
+	} else if parsed.Error.Type != "" {
+		candidate = parsed.Error.Type
+	}
+	switch strings.ToLower(strings.TrimSpace(candidate)) {
+	case "tool_use_failed",
+		"json_validate_failed",
+		"invalid_json_schema",
+		"invalid_request_error",
+		"context_length_exceeded",
+		"rate_limit_exceeded",
+		"tokens_per_minute",
+		"model_not_found",
+		"not_found_error",
+		"server_error",
+		"service_unavailable":
+		return base + "_" + strings.ToLower(strings.TrimSpace(candidate))
+	default:
+		return base
+	}
 }

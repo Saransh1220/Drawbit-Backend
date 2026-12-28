@@ -174,7 +174,7 @@ func TestOpenRouterClientToolCallingPayloadsByModel(t *testing.T) {
 	if _, err := or.StreamTools(t.Context(), req, func(domain.ProviderStreamEvent) error { return nil }); err != nil {
 		t.Fatalf("openrouter tool stream failed: %v", err)
 	}
-	if seenBody["parallel_tool_calls"] != true || seenBody["provider"] == nil || seenBody["response_format"] != nil {
+	if seenBody["parallel_tool_calls"] != nil || seenBody["provider"] == nil || seenBody["response_format"] != nil {
 		t.Fatalf("unexpected openrouter tool payload: %+v", seenBody)
 	}
 }

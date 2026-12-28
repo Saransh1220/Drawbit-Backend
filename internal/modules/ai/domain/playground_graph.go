@@ -17,11 +17,13 @@ const (
 	MaxPlaygroundNodes     = 64
 	MaxPlaygroundEdges     = 128
 	MaxPlaygroundFaults    = 32
-	MaxPlaygroundOps       = 24
+	MaxPlaygroundOps       = 64
 	MaxPlaygroundIDLen     = 64
 	MaxPlaygroundLabelLen  = 80
 	MaxPlaygroundAssumpt   = 8
 	MaxPlaygroundAssumptLn = 160
+
+	maxPlaygroundParamNumber = 3_600_000
 )
 
 type playgroundPortSet struct {
@@ -45,10 +47,10 @@ var allowedPlaygroundProfiles = map[string]playgroundPortSet{
 var allowedPlaygroundParamKeys = map[string]map[string]bool{
 	"workload_source@1": {"mode": true, "ratePerSec": true, "rampEndRatePerSec": true, "burstSize": true, "burstIntervalMs": true, "durationMs": true, "payloadSizeClass": true, "requestClass": true, "keySpaceSize": true},
 	"router@1":          {"strategy": true, "noHealthyPolicy": true},
-	"server@1":          {"replicas": true, "concurrencyPerReplica": true, "serviceTimeMs": true, "queueCapacity": true, "overloadPolicy": true, "timeoutMs": true, "errorRate": true},
+	"server@1":          {"replicas": true, "concurrencyPerReplica": true, "serviceTimeMs": true, "queueCapacity": true, "overloadPolicy": true, "quotaPerSecond": true, "timeoutMs": true, "errorRate": true},
 	"queue@1":           {"capacity": true, "fullPolicy": true, "ackTimeoutMs": true, "maxDeliveries": true, "maxInFlightLeases": true},
-	"worker@1":          {"replicas": true, "concurrency": true, "processingDelayMs": true, "retryDelayMs": true, "backoffMultiplier": true, "jitterRatio": true, "maxAttempts": true, "idempotent": true, "scaleDownDrain": true},
-	"database@1":        {"poolSize": true, "queueCapacity": true, "overloadPolicy": true, "readLatencyMs": true, "writeLatencyMs": true, "timeoutMs": true, "readReplicaLagMs": true},
+	"worker@1":          {"replicas": true, "concurrency": true, "processingDelayMs": true, "errorRate": true, "retryDelayMs": true, "backoffMultiplier": true, "jitterRatio": true, "maxAttempts": true, "idempotent": true, "scaleDownDrain": true},
+	"database@1":        {"poolSize": true, "rateQuotaPerSec": true, "queueCapacity": true, "overloadPolicy": true, "readLatencyMs": true, "writeLatencyMs": true, "timeoutMs": true, "readReplicas": true, "readReplicaLagMs": true, "readDuringPrimaryOutage": true},
 	"cache@1":           {"capacity": true, "ttlMs": true, "evictionPolicy": true, "populateOnMiss": true, "lookupLatencyMs": true},
 	"external@1":        {"baselineLatencyMs": true, "errorRate": true, "timeoutMs": true, "quotaPerSecond": true},
 	"decision@1":        {"mode": true, "matchClass": true, "trueWeight": true, "delayMs": true},
@@ -133,17 +135,28 @@ type MapPlaygroundSelectionResult struct {
 }
 
 type PlaygroundPatchOp struct {
-	Op           string   `json:"op"` // assign_profile | set_param | bind_port | schedule_fault
-	TargetNodeID string   `json:"targetNodeId,omitempty"`
-	TargetEdgeID string   `json:"targetEdgeId,omitempty"`
-	ProfileRef   string   `json:"profileRef,omitempty"`
-	ParamKey     string   `json:"paramKey,omitempty"`
-	ParamValue   any      `json:"paramValue,omitempty"`
-	FromPort     string   `json:"fromPort,omitempty"`
-	ToPort       string   `json:"toPort,omitempty"`
-	FaultKind    string   `json:"faultKind,omitempty"`
-	FaultAtMs    *int     `json:"faultAtMs,omitempty"`
-	FaultValue   *float64 `json:"faultValue,omitempty"`
+	Op            string         `json:"op"` // assign_profile | set_param | bind_port | schedule_fault | add_node | remove_node | add_edge | remove_edge | set_edge_param | set_window | set_seed | set_title
+	TargetNodeID  string         `json:"targetNodeId,omitempty"`
+	TargetEdgeID  string         `json:"targetEdgeId,omitempty"`
+	Label         string         `json:"label,omitempty"`
+	ProfileRef    string         `json:"profileRef,omitempty"`
+	ComponentRef  string         `json:"componentRef,omitempty"`
+	Params        map[string]any `json:"params,omitempty"`
+	ParamKey      string         `json:"paramKey,omitempty"`
+	ParamValue    any            `json:"paramValue,omitempty"`
+	FromNodeID    string         `json:"fromNodeId,omitempty"`
+	FromPort      string         `json:"fromPort,omitempty"`
+	ToNodeID      string         `json:"toNodeId,omitempty"`
+	ToPort        string         `json:"toPort,omitempty"`
+	DelayMs       *int           `json:"delayMs,omitempty"`
+	Weight        *float64       `json:"weight,omitempty"`
+	FaultKind     string         `json:"faultKind,omitempty"`
+	FaultAtMs     *int           `json:"faultAtMs,omitempty"`
+	FaultValue    *float64       `json:"faultValue,omitempty"`
+	WarmupMs      *int           `json:"warmupMs,omitempty"`
+	MeasurementMs *int           `json:"measurementMs,omitempty"`
+	DrainMs       *int           `json:"drainMs,omitempty"`
+	Seed          *int           `json:"seed,omitempty"`
 }
 
 type ProposePlaygroundPatchResult struct {
@@ -176,6 +189,19 @@ type ProposePlaygroundPatchArgs struct {
 	Reason       string              `json:"reason"`
 }
 
+func normalizePlaygroundProse(raw string) string {
+	replacer := strings.NewReplacer(
+		"<->", "↔",
+		"-->", "→",
+		"->", "→",
+		"=>", "⇒",
+		"\r", " ",
+		"\n", " ",
+		"\t", " ",
+	)
+	return strings.TrimSpace(replacer.Replace(raw))
+}
+
 func validateSafePlaygroundText(raw string, maxRunes int, field string) (string, error) {
 	trimmed := strings.TrimSpace(raw)
 	if trimmed == "" ||
@@ -186,6 +212,19 @@ func validateSafePlaygroundText(raw string, maxRunes int, field string) (string,
 		return "", ErrProviderInvalidOutput(fmt.Sprintf("Playground %s is invalid or unsafe.", field))
 	}
 	return trimmed, nil
+}
+
+func clampPlaygroundParamNumber(key string, val float64) float64 {
+	if val < 0 {
+		val = 0
+	}
+	if key == "ttlMs" && val < 100 {
+		val = 100
+	}
+	if val > maxPlaygroundParamNumber {
+		return maxPlaygroundParamNumber
+	}
+	return val
 }
 
 func validateParamMap(profileRef string, raw map[string]any) (map[string]any, error) {
@@ -200,10 +239,10 @@ func validateParamMap(profileRef string, raw map[string]any) (map[string]any, er
 		}
 		switch val := v.(type) {
 		case float64:
-			if math.IsNaN(val) || math.IsInf(val, 0) || math.Abs(val) > 3_600_000 {
+			if math.IsNaN(val) || math.IsInf(val, 0) {
 				return nil, ErrProviderInvalidOutput(fmt.Sprintf("Parameter %q value is out of range.", k))
 			}
-			clean[k] = val
+			clean[k] = clampPlaygroundParamNumber(k, val)
 		case bool:
 			clean[k] = val
 		case string:
@@ -416,9 +455,10 @@ func validatePlaygroundPatch(args ProposePlaygroundPatchArgs) (*ProposePlaygroun
 		return nil, ErrProviderInvalidOutput("Playground patch baseRevision must be nonnegative.")
 	}
 	if len(args.Operations) == 0 || len(args.Operations) > MaxPlaygroundOps {
-		return nil, ErrProviderInvalidOutput("Playground patch must include between 1 and 24 operations.")
+		return nil, ErrProviderInvalidOutput(fmt.Sprintf("Playground patch must include between 1 and %d operations.", MaxPlaygroundOps))
 	}
-	for _, op := range args.Operations {
+	for i := range args.Operations {
+		op := &args.Operations[i]
 		switch op.Op {
 		case "assign_profile":
 			if op.TargetNodeID == "" {
@@ -432,9 +472,16 @@ func validatePlaygroundPatch(args ProposePlaygroundPatchArgs) (*ProposePlaygroun
 				return nil, ErrProviderInvalidOutput("set_param requires targetNodeId and paramKey.")
 			}
 			if op.ProfileRef != "" {
-				if _, err := validateParamMap(op.ProfileRef, map[string]any{op.ParamKey: op.ParamValue}); err != nil {
+				clean, err := validateParamMap(op.ProfileRef, map[string]any{op.ParamKey: op.ParamValue})
+				if err != nil {
 					return nil, err
 				}
+				op.ParamValue = clean[op.ParamKey]
+			} else if val, ok := op.ParamValue.(float64); ok {
+				if math.IsNaN(val) || math.IsInf(val, 0) {
+					return nil, ErrProviderInvalidOutput(fmt.Sprintf("Parameter %q value is out of range.", op.ParamKey))
+				}
+				op.ParamValue = clampPlaygroundParamNumber(op.ParamKey, val)
 			}
 		case "bind_port":
 			if op.TargetEdgeID == "" || (op.FromPort == "" && op.ToPort == "") {
@@ -444,6 +491,100 @@ func validatePlaygroundPatch(args ProposePlaygroundPatchArgs) (*ProposePlaygroun
 			if op.TargetNodeID == "" || !allowedFaultKinds[op.FaultKind] || op.FaultAtMs == nil || *op.FaultAtMs < 0 || *op.FaultAtMs > 3_600_000 {
 				return nil, ErrProviderInvalidOutput("schedule_fault has invalid fields.")
 			}
+		case "add_node":
+			if _, err := validateSafePlaygroundText(op.TargetNodeID, MaxPlaygroundIDLen, "add_node targetNodeId"); err != nil {
+				return nil, err
+			}
+			if _, err := validateSafePlaygroundText(op.Label, MaxPlaygroundLabelLen, "add_node label"); err != nil {
+				return nil, err
+			}
+			if _, ok := allowedPlaygroundProfiles[op.ProfileRef]; !ok {
+				return nil, ErrProviderInvalidOutput("add_node proposed an unsupported profileRef.")
+			}
+			if strings.TrimSpace(op.ComponentRef) != "" {
+				if _, err := validateSafePlaygroundText(op.ComponentRef, MaxPlaygroundIDLen, "add_node componentRef"); err != nil {
+					return nil, err
+				}
+			}
+			cleanParams, err := validateParamMap(op.ProfileRef, op.Params)
+			if err != nil {
+				return nil, err
+			}
+			op.Params = cleanParams
+		case "remove_node":
+			if _, err := validateSafePlaygroundText(op.TargetNodeID, MaxPlaygroundIDLen, "remove_node targetNodeId"); err != nil {
+				return nil, err
+			}
+		case "add_edge":
+			if _, err := validateSafePlaygroundText(op.TargetEdgeID, MaxPlaygroundIDLen, "add_edge targetEdgeId"); err != nil {
+				return nil, err
+			}
+			if _, err := validateSafePlaygroundText(op.FromNodeID, MaxPlaygroundIDLen, "add_edge fromNodeId"); err != nil {
+				return nil, err
+			}
+			if _, err := validateSafePlaygroundText(op.ToNodeID, MaxPlaygroundIDLen, "add_edge toNodeId"); err != nil {
+				return nil, err
+			}
+			if _, err := validateSafePlaygroundText(op.FromPort, 40, "add_edge fromPort"); err != nil {
+				return nil, err
+			}
+			if _, err := validateSafePlaygroundText(op.ToPort, 40, "add_edge toPort"); err != nil {
+				return nil, err
+			}
+			if strings.TrimSpace(op.Label) != "" {
+				if _, err := validateSafePlaygroundText(op.Label, MaxNibEdgeLabelRunes, "add_edge label"); err != nil {
+					return nil, err
+				}
+			}
+			if op.DelayMs != nil && (*op.DelayMs < 0 || *op.DelayMs > 60_000) {
+				return nil, ErrProviderInvalidOutput("add_edge delayMs is out of range.")
+			}
+			if op.Weight != nil && (math.IsNaN(*op.Weight) || math.IsInf(*op.Weight, 0) || *op.Weight <= 0 || *op.Weight > 1000) {
+				return nil, ErrProviderInvalidOutput("add_edge weight is out of range.")
+			}
+		case "remove_edge":
+			if _, err := validateSafePlaygroundText(op.TargetEdgeID, MaxPlaygroundIDLen, "remove_edge targetEdgeId"); err != nil {
+				return nil, err
+			}
+		case "set_edge_param":
+			if _, err := validateSafePlaygroundText(op.TargetEdgeID, MaxPlaygroundIDLen, "set_edge_param targetEdgeId"); err != nil {
+				return nil, err
+			}
+			if op.Label == "" && op.DelayMs == nil && op.Weight == nil {
+				return nil, ErrProviderInvalidOutput("set_edge_param requires label, delayMs, or weight.")
+			}
+			if strings.TrimSpace(op.Label) != "" {
+				if _, err := validateSafePlaygroundText(op.Label, MaxNibEdgeLabelRunes, "set_edge_param label"); err != nil {
+					return nil, err
+				}
+			}
+			if op.DelayMs != nil && (*op.DelayMs < 0 || *op.DelayMs > 60_000) {
+				return nil, ErrProviderInvalidOutput("set_edge_param delayMs is out of range.")
+			}
+			if op.Weight != nil && (math.IsNaN(*op.Weight) || math.IsInf(*op.Weight, 0) || *op.Weight <= 0 || *op.Weight > 1000) {
+				return nil, ErrProviderInvalidOutput("set_edge_param weight is out of range.")
+			}
+		case "set_window":
+			if op.WarmupMs == nil && op.MeasurementMs == nil && op.DrainMs == nil {
+				return nil, ErrProviderInvalidOutput("set_window requires at least one duration.")
+			}
+			if op.WarmupMs != nil && (*op.WarmupMs < 0 || *op.WarmupMs > 120_000) {
+				return nil, ErrProviderInvalidOutput("set_window warmupMs is out of range.")
+			}
+			if op.MeasurementMs != nil && (*op.MeasurementMs < 500 || *op.MeasurementMs > 120_000) {
+				return nil, ErrProviderInvalidOutput("set_window measurementMs is out of range.")
+			}
+			if op.DrainMs != nil && (*op.DrainMs < 0 || *op.DrainMs > 120_000) {
+				return nil, ErrProviderInvalidOutput("set_window drainMs is out of range.")
+			}
+		case "set_seed":
+			if op.Seed == nil || *op.Seed < 0 || *op.Seed > 1_000_000_000 {
+				return nil, ErrProviderInvalidOutput("set_seed value is out of range.")
+			}
+		case "set_title":
+			if _, err := validateSafePlaygroundText(op.Label, MaxPlaygroundLabelLen, "set_title label"); err != nil {
+				return nil, err
+			}
 		default:
 			return nil, ErrProviderInvalidOutput("Unsupported playground patch operation.")
 		}
@@ -451,7 +592,7 @@ func validatePlaygroundPatch(args ProposePlaygroundPatchArgs) (*ProposePlaygroun
 	reason := ""
 	if strings.TrimSpace(args.Reason) != "" {
 		var err error
-		reason, err = validateSafePlaygroundText(args.Reason, MaxPlaygroundAssumptLn, "patch reason")
+		reason, err = validateSafePlaygroundText(normalizePlaygroundProse(args.Reason), 300, "patch reason")
 		if err != nil {
 			return nil, err
 		}

@@ -3,6 +3,7 @@ package application
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -179,5 +180,49 @@ func TestStreamPlaygroundRejectsInvalidOrTruncatedOutputWithoutDebit(t *testing.
 	}
 	if truncStore.completed != 0 || truncStore.failed != 1 {
 		t.Fatalf("expected no debit and 1 fail cleanup on truncation, got completed=%d failed=%d", truncStore.completed, truncStore.failed)
+	}
+}
+
+func TestStreamPlaygroundPatchSessionRestrictsToolsToPatchAndClarification(t *testing.T) {
+	req := domain.GenerateRequest{
+		RequestID:       "550e8400-e29b-41d4-a716-446655440001",
+		Mode:            domain.ModeNib,
+		Prompt:          "Add Auth Service and connect it\n\nPlayground scenario snapshot (revision 2):\n{\"rev\":2,\"nodes\":[{\"id\":\"n1\",\"label\":\"Start\",\"profileRef\":\"workload_source@1\"}]}",
+		Theme:           domain.ThemeDark,
+		NibVersion:      domain.NibProtocolVersion,
+		NibScope:        domain.NibScopeCanvas,
+		NibIntent:       domain.NibIntentPlayground,
+		Nodes:           []domain.NodeInput{{ID: "n1", Label: "Start", Type: "rectangle"}},
+		SelectedNodeIDs: []string{"n1"},
+	}
+	gen := &fakePlaygroundGen{
+		resp: domain.ProviderResponse{
+			ToolCalls: []domain.ToolCall{
+				{
+					ID:        "tc-patch",
+					Name:      domain.ToolProposePlaygroundPatch,
+					Arguments: `{"answer":"Adding Auth Service and wiring it in.","baseRevision":2,"reason":"Add auth","operations":[{"op":"add_node","targetNodeId":"auth","label":"Auth Service","profileRef":"server@1"}]}`,
+				},
+			},
+		},
+	}
+	store := &fakePlaygroundStore{}
+	svc := NewService(playgroundTestConfig(true), 10, gen, store, fakePlaygroundLimiter{})
+	outcome, err := svc.Stream(context.Background(), "u-1", req, func(StreamUpdate) error { return nil })
+	if err != nil {
+		t.Fatalf("expected patch session stream success, got %v", err)
+	}
+	if len(gen.seenTools) != 2 || gen.seenTools[0] != domain.ToolProposePlaygroundPatch || gen.seenTools[1] != domain.ToolAskClarification {
+		t.Fatalf("expected patch session to expose only [propose_playground_patch, ask_clarification], got %v", gen.seenTools)
+	}
+	if outcome.Response.Nib == nil || outcome.Response.Nib.PlaygroundPatch == nil {
+		t.Fatalf("expected validated playground patch in response")
+	}
+	sysPrompt := buildNibSystemPrompt(req, nil)
+	if !strings.Contains(sysPrompt, "cache@1(in → hit, miss, error") ||
+		!strings.Contains(sysPrompt, "decision@1(in → true, false") ||
+		!strings.Contains(sysPrompt, "requestClass[default|read|write|payment|upload]") ||
+		!strings.Contains(sysPrompt, "Wire cache-aside forward only") {
+		t.Fatalf("expected patch system prompt to document cache@1/decision@1 ports, cache-aside rule, and requestClass enums, got %q", sysPrompt)
 	}
 }
