@@ -15,18 +15,29 @@ func TestLoadEmbeddedCatalogAndPublicProjection(t *testing.T) {
 		t.Fatalf("LoadEmbedded failed: %v", err)
 	}
 	all := cat.All()
-	if len(all) != 15 {
-		t.Fatalf("expected 15 embedded published manifests, got %d", len(all))
+	latest := cat.ListPublished(QuestionQuery{})
+	if len(latest) != 15 {
+		t.Fatalf("expected 15 latest published questions, got %d", len(latest))
+	}
+	if len(all) < len(latest) {
+		t.Fatalf("expected at least %d total manifests, got %d", len(latest), len(all))
 	}
 
-	knownSlugs := make(map[string]bool, len(all))
-	seenSort := make(map[int]string, len(all))
-	for _, q := range all {
+	knownSlugs := make(map[string]bool, len(latest))
+	seenSort := make(map[int]string, len(latest))
+	slugSort := make(map[string]int, len(latest))
+	for _, q := range latest {
 		knownSlugs[q.Slug] = true
+		slugSort[q.Slug] = q.SortOrder
 		if prev, dup := seenSort[q.SortOrder]; dup {
 			t.Fatalf("duplicate sortOrder %d shared by %s and %s", q.SortOrder, prev, q.Slug)
 		}
 		seenSort[q.SortOrder] = q.Slug
+	}
+	for _, q := range all {
+		if wantSort, ok := slugSort[q.Slug]; ok && q.SortOrder != wantSort {
+			t.Fatalf("manifest %s@%d sortOrder %d disagrees with latest %d", q.Slug, q.Version, q.SortOrder, wantSort)
+		}
 
 		if q.EffectiveLifecycleStatus() != domain.LifecyclePublished {
 			t.Fatalf("expected %s to be published, got %s", q.Slug, q.EffectiveLifecycleStatus())
@@ -94,6 +105,18 @@ func TestLoadEmbeddedCatalogAndPublicProjection(t *testing.T) {
 	}
 	if len(Topics()) != 5 || len(Difficulties()) != 3 || len(DurationOptions()) < 3 || len(StageFlow()) != 5 {
 		t.Fatal("expected complete backend taxonomy and stage flow")
+	}
+
+	// Verify append-only v2 errata preserve pinned v1 manifests while promoting v2 as latest.
+	for _, slug := range []string{"ridesharing-dispatch", "metrics-alerting", "social-feed"} {
+		v1, ok := cat.GetVersion(slug, 1)
+		if !ok || v1.Version != 1 {
+			t.Fatalf("expected pinned %s@1 to remain available", slug)
+		}
+		latestQ, ok := cat.GetLatestPublished(slug)
+		if !ok || latestQ.Version != 2 {
+			t.Fatalf("expected %s latest published version to be 2, got ok=%v v=%d", slug, ok, latestQ.Version)
+		}
 	}
 }
 

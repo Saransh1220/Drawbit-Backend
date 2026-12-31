@@ -1,0 +1,262 @@
+{
+  "slug": "social-feed",
+  "version": 2,
+  "policyVersion": 1,
+  "rubricVersion": 1,
+  "published": true,
+  "lifecycleStatus": "published",
+  "sortOrder": 9,
+  "title": "Home timeline for a microblogging app",
+  "difficulty": "intermediate",
+  "estimatedMinutes": 45,
+  "topics": ["storage", "async", "fundamentals"],
+  "summary": "Design a personalized social home feed balancing fan-out-on-write, fan-out-on-read, timeline caching, and celebrity write amplification.",
+  "brief": "A social microblogging app lets users post short updates (with optional media references), follow other accounts, and scroll a reverse-chronological home timeline. Most users follow a few hundred accounts, while a few public figures have tens of millions of followers.",
+  "startingInstructions": "Separate post creation from timeline assembly. Quantify follower-count skew early—it drives the entire architecture.",
+  "candidateGoals": [
+    "Design post publishing, follow graph, and paginated timeline read APIs",
+    "Compare fan-out-on-write (push) vs. fan-out-on-read (pull)",
+    "Keep feed reads fast (< 200 ms) using precomputed timeline caches + hydration",
+    "Handle celebrity accounts (20M followers) cleanly with a hybrid fan-out strategy"
+  ],
+  "stages": [
+    {
+      "id": "brief_clarify",
+      "title": "Brief & clarify",
+      "goal": "Confirm DAU, read/write ratio, ranking order, follow limits, and celebrity skew.",
+      "prompt": "Ask clarifying questions about users, posting/reading QPS, chronological vs. ML ranking, and follower distribution.",
+      "skipAllowed": true,
+      "checklist": [
+        "Confirm DAU, posts/sec, and feed reads/sec",
+        "Clarify chronological vs. ranked timeline",
+        "Ask about max followers (celebrities) and max following count",
+        "Confirm acceptable post visibility lag (eventual consistency)"
+      ],
+      "starterQuestions": [
+        "Is the home timeline strictly reverse-chronological or ML-ranked?",
+        "What are our DAU, post creation rate, and feed read rate?",
+        "How extreme is the follower skew (e.g., celebrity accounts with millions of followers)?"
+      ],
+      "exampleFormat": {
+        "label": "Example checkpoint structure",
+        "lines": [
+          "Scale: [DAU, posts/s, timeline reads/s]",
+          "Order: reverse-chronological + cursor pagination",
+          "Skew: typical 200 followers; top accounts 20M+ followers"
+        ]
+      },
+      "tip": "Read-to-write ratio in social feeds is often 100:1 or higher—and fan-out multiplies writes wildly."
+    },
+    {
+      "id": "interfaces_data",
+      "title": "Interfaces & data",
+      "goal": "Define post, follow, timeline APIs, snowflake/sortable IDs, and cache entries.",
+      "prompt": "Outline endpoints, cursor pagination, and storage schemas for posts, follows, and lightweight timeline caches (post IDs only).",
+      "skipAllowed": true,
+      "checklist": [
+        "Use cursor-based pagination (time-sortable post ID) instead of OFFSET",
+        "Cache only compact references `(postId, authorId, createdAt)` in timelines—hydrate on read",
+        "Support deletes/mutes/blocks cleanly on hydration"
+      ],
+      "starterQuestions": [
+        "Should edits or deletes remove entries from every follower cache synchronously?"
+      ],
+      "exampleFormat": {
+        "label": "Example checkpoint structure",
+        "lines": [
+          "APIs: POST /posts, POST /follows, GET /timeline?cursor=&limit=20",
+          "Cache: ZSET/list timeline:{userId} -> [postId, ...] (capped ~800 items)"
+        ]
+      },
+      "tip": "Storing only post IDs in timelines saves huge memory and makes post edits/deletes reflect immediately at hydration."
+    },
+    {
+      "id": "high_level_design",
+      "title": "High-level design",
+      "goal": "Draw post write path, async fan-out workers, timeline cache, post/user stores, and feed aggregator.",
+      "prompt": "Sketch publishing, fan-out workers updating follower timelines, and read path merging timeline IDs with hydrated post/user data.",
+      "skipAllowed": true,
+      "checklist": [
+        "Keep post API responsive by pushing fan-out work to an async queue",
+        "Show social-graph store, post store, user profile cache, and timeline cache",
+        "Show hydration step filtering deleted/blocked posts"
+      ],
+      "starterQuestions": [
+        "Should inactive users still receive precomputed timeline pushes?"
+      ],
+      "exampleFormat": {
+        "label": "Example checkpoint structure",
+        "lines": [
+          "Write: Client -> Post API -> Post DB -> Fan-out queue -> Workers -> Timeline caches",
+          "Read: Client -> Timeline API -> Timeline cache -> Batch hydrate Posts + Users"
+        ]
+      },
+      "tip": "Submitting your baseline reveals the 20M-follower celebrity spike constraint."
+    },
+    {
+      "id": "deep_dive",
+      "title": "Deep dive",
+      "goal": "Eliminate celebrity fan-out amplification using hybrid push/pull while keeping feed latency low.",
+      "prompt": "Adapt your design for a 20M-follower celebrity posting at peak. Explain the hybrid threshold, merge-on-read, caching, and inactive-user savings.",
+      "skipAllowed": true,
+      "checklist": [
+        "Skip push fan-out for high-follower accounts (hybrid push for normal, pull for celebrities)",
+        "Merge precomputed push timeline + recent celebrity posts on read (cached per celebrity)",
+        "Skip pushing to long-inactive users (rebuild on login)",
+        "Name concrete fan-out lag & read p99 metrics"
+      ],
+      "starterQuestions": [
+        "What happens when a regular user crosses the celebrity threshold mid-growth?"
+      ],
+      "exampleFormat": {
+        "label": "Example checkpoint structure",
+        "lines": [
+          "Hybrid: <= 10k followers -> push; > 10k -> store in celebrity author timeline & merge on read",
+          "Read: top N from user inbox + top N from followed celebrities (hot cached) -> k-way merge",
+          "Metrics: fan-out lag p95, timeline read p99, hydration miss %"
+        ]
+      },
+      "tip": "Cache each celebrity's latest 50 post IDs heavily so millions of merging readers never hit the DB."
+    },
+    {
+      "id": "wrap_debrief",
+      "title": "Wrap & debrief",
+      "goal": "Summarize push vs. pull vs. hybrid trade-offs and a concrete downside.",
+      "prompt": "Summarize your biggest trade-off (memory/write amplification vs. read merge latency), one downside, and a viable alternative.",
+      "skipAllowed": false,
+      "checklist": [
+        "Compare push, pull, and hybrid approaches clearly",
+        "Name one downside accepted",
+        "Note how ML ranking would change the design later"
+      ],
+      "starterQuestions": [
+        "How would adding algorithmic ranking change the precomputed timeline cache?"
+      ],
+      "exampleFormat": {
+        "label": "Example checkpoint structure",
+        "lines": [
+          "Trade-off: hybrid fan-out minimizes both celebrity write storms and normal read latency",
+          "Downside: dual code paths + threshold tuning",
+          "Alternative: pull-only with aggressive author-timeline caching / candidate sourcing"
+        ]
+      },
+      "tip": "Submit this final checkpoint, then click Finish to receive your debrief."
+    }
+  ],
+  "facts": [
+    { "id": "sf_volume", "category": "volume", "topics": ["volume", "dau", "users", "qps", "posts", "reads", "scale"], "canonicalAnswer": "50M DAU. ~5,000 new posts/sec on average (20,000/s peak) and ~300,000 home-timeline reads/sec at peak.", "relatedStage": "brief_clarify", "disclosurePolicy": "on_request" },
+    { "id": "sf_ranking", "category": "ranking", "topics": ["rank", "algorithm", "chronological", "sort", "order", "ml"], "canonicalAnswer": "Reverse-chronological order is the baseline requirement. Briefly note how ranking would evolve if asked, without over-designing ML infra.", "relatedStage": "brief_clarify", "disclosurePolicy": "on_request" },
+    { "id": "sf_skew", "category": "skew", "topics": ["celebrity", "follower", "famous", "skew", "max", "following", "hot"], "canonicalAnswer": "Most users have ~200 followers, while top public accounts have 20M+ followers. Users can follow up to 5,000 accounts.", "relatedStage": "brief_clarify", "disclosurePolicy": "on_request" },
+    { "id": "sf_lag", "category": "latency", "topics": ["latency", "sla", "lag", "speed", "eventual", "freshness"], "canonicalAnswer": "Home timeline reads should complete under 200 ms p99. New posts appearing within 2–5 seconds is acceptable.", "relatedStage": "brief_clarify", "disclosurePolicy": "on_request" },
+    { "id": "sf_scope", "category": "scope", "topics": ["dm", "chat", "ads", "video", "search", "trending"], "canonicalAnswer": "Direct messaging, ad auctions, and full-text search are outside scope.", "relatedStage": "brief_clarify", "disclosurePolicy": "out_of_scope" }
+  ],
+  "constraints": [
+    {
+      "id": "celebrity_peak_post",
+      "eligibleAfterStage": "high_level_design",
+      "title": "A 20M-follower celebrity posts during peak hours",
+      "displayText": "Three major celebrity accounts (20M+ followers each) post within 10 seconds of each other. Pure push fan-out would enqueue 60M+ timeline writes instantly—spiking fan-out lag past 10 minutes and starving normal users.",
+      "expectedReasoning": "Switch to hybrid fan-out: push normally for accounts below a configurable follower threshold (e.g., 10k–100k), while writing high-follower posts only to an author-timeline cache and merging them at read time (k-way merge). Also skip pushing to inactive users, cache hot celebrity timelines aggressively (L1/replicated), and track fan-out lag by tier separately.",
+      "scoringAnchors": [
+        "Quantifies why pure push breaks (60M writes in 10s)",
+        "Introduces hybrid push + pull merge-on-read keyed by follower threshold",
+        "Protects read path with replicated/L1 celebrity post caches and pagination cursors",
+        "Handles inactive users and measures push lag vs. read p99"
+      ]
+    }
+  ],
+  "hints": {
+    "brief_clarify": [
+      { "id": "sf_bc_1", "order": 1, "text": "Ask about follower skew (celebrities) and whether feed order is chronological or ranked." },
+      { "id": "sf_bc_2", "order": 2, "text": "Confirm acceptable delay between posting and appearing in followers' feeds." }
+    ],
+    "interfaces_data": [
+      { "id": "sf_id_1", "order": 1, "text": "Cache only post IDs + timestamps inside timelines, then batch-hydrate post text and author info on read." },
+      { "id": "sf_id_2", "order": 2, "text": "Use time-sortable IDs (e.g., Snowflake) as cursors to avoid slow OFFSET pagination." }
+    ],
+    "high_level_design": [
+      { "id": "sf_hld_1", "order": 1, "text": "Filter deleted/blocked posts during hydration so removals take effect immediately." },
+      { "id": "sf_hld_2", "order": 2, "text": "Keep fan-out completely asynchronous behind a queue so POST /posts returns fast." }
+    ],
+    "deep_dive": [
+      { "id": "sf_dd_1", "order": 1, "text": "Hybrid fan-out: push for normal accounts, pull-merge on read for celebrity accounts above a threshold." },
+      { "id": "sf_dd_2", "order": 2, "text": "Don't waste RAM pushing timelines to users who haven't opened the app in 30 days." }
+    ],
+    "wrap_debrief": [
+      { "id": "sf_wd_1", "order": 1, "text": "Compare hybrid complexity vs. pure pull + strong caching." }
+    ]
+  },
+  "rubric": [
+    {
+      "id": "framing_priorities",
+      "title": "Framing and priorities",
+      "weight": 20,
+      "stages": ["brief_clarify"],
+      "anchors": {
+        "1": "Ignores fan-out amplification and follower skew.",
+        "2": "Mentions read-heavy traffic without celebrity skew or lag SLA.",
+        "3": "Clarifies DAU, QPS, chronological order, 20M follower skew, and 200 ms read SLA.",
+        "4": "Quantifies write amplification immediately and separates timeline assembly from post storage."
+      },
+      "alternateApproaches": ["Eventual 2–5s lag vs. read-your-own-write merge for author's own post"],
+      "commonOmissions": ["Author seeing their own post immediately", "Inactive user RAM waste"],
+      "minimumEvidence": "Clarified scale, skew, order, and latency targets.",
+      "followUpFocus": "Verify read-your-own-write UX after posting."
+    },
+    {
+      "id": "timeline_storage_architecture",
+      "title": "Data model, pagination and baseline pipeline",
+      "weight": 30,
+      "stages": ["interfaces_data", "high_level_design"],
+      "anchors": {
+        "1": "Runs massive `JOIN` over follows + posts per page load with no caching or async fan-out.",
+        "2": "Shows queue/cache loosely but embeds full post objects or skips pagination/deletes.",
+        "3": "Uses cursor pagination, ID-only timeline cache, hydration layer, and async fan-out pipeline.",
+        "4": "Handles deletes/blocks at hydration, capped cache depth (~800), and DB fallback for deep scrolls."
+      },
+      "alternateApproaches": [
+        "Precomputed Redis list/ZSET inbox + batch hydration",
+        "Sharded Cassandra/wide-column user_timeline table with read-through cache"
+      ],
+      "commonOmissions": ["Cursor vs. OFFSET pagination", "Handling muted/blocked users and deletes"],
+      "minimumEvidence": "Timeline cache schema, APIs, and complete write/read board.",
+      "followUpFocus": "Ask what happens if a post is edited or deleted after fan-out."
+    },
+    {
+      "id": "hybrid_celebrity_scaling",
+      "title": "Celebrity fan-out and hot-read recovery",
+      "weight": 35,
+      "stages": ["deep_dive"],
+      "anchors": {
+        "1": "Keeps pushing 60M writes synchronously or lets normal users wait 10+ minutes.",
+        "2": "Mentions hybrid fan-out by name without explaining merge-on-read, caching, or thresholds.",
+        "3": "Combines push (normal) + pull merge (celebrities), skips inactive users, caches hot celebrity feeds, and tracks lag metrics.",
+        "4": "Addresses cursor pagination stability during k-way merge, threshold transitions, and L1/replicated celebrity hot keys."
+      },
+      "alternateApproaches": [
+        "Hybrid push/pull with tunable follower threshold",
+        "Pull-only with shard-replicated author timeline caches (for smaller networks)"
+      ],
+      "commonOmissions": ["K-way merge cursor edge case", "Hot celebrity author-timeline shard saturation"],
+      "minimumEvidence": "Adapted board/walkthrough for the 20M-follower peak posts.",
+      "followUpFocus": "Ask how pagination works across merged push + celebrity streams."
+    },
+    {
+      "id": "communication_tradeoffs",
+      "title": "Communication and trade-offs",
+      "weight": 15,
+      "stages": ["wrap_debrief"],
+      "anchors": {
+        "1": "No trade-off articulated.",
+        "2": "Generic buzzwords.",
+        "3": "States main trade-off, downside, and viable alternative.",
+        "4": "Explains clearly how adding ML ranking shifts toward candidate sourcing + scoring."
+      },
+      "alternateApproaches": ["Timeline cache RAM vs. DB pull CPU"],
+      "commonOmissions": ["Dual-path maintenance complexity"],
+      "minimumEvidence": "Wrap-up trade-off, downside, and alternative.",
+      "followUpFocus": "Ask what breaks first if you add ranked feeds."
+    }
+  ],
+  "nextPracticeSlugs": ["chat-messaging", "key-value-store"]
+}

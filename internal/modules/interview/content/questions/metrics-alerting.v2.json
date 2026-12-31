@@ -1,0 +1,265 @@
+{
+  "slug": "metrics-alerting",
+  "version": 2,
+  "policyVersion": 1,
+  "rubricVersion": 2,
+  "published": true,
+  "lifecycleStatus": "published",
+  "sortOrder": 15,
+  "title": "Live metrics ingestion & alerting",
+  "difficulty": "advanced",
+  "estimatedMinutes": 45,
+  "topics": ["async", "storage", "reliability"],
+  "summary": "Design high-throughput time-series metrics ingestion, windowing, downsampling, retention tiers, threshold alerting, and late-arriving replay handling.",
+  "brief": "A cloud observability service ingests counters and latency metrics from thousands of customer apps to power live dashboards and trigger threshold alerts within a minute. Design ingestion, storage/downsampling, querying, and alert evaluation.",
+  "startingInstructions": "Think carefully about write-heavy append workloads, tag cardinality explosions, and late-arriving or replayed events.",
+  "candidateGoals": [
+    "Ingest high-volume metric batches reliably with backpressure and buffering",
+    "Store time-series efficiently with rollups/downsampling across retention tiers",
+    "Evaluate live threshold alerts without scanning raw history repeatedly",
+    "Handle an upstream region replaying 1 hour of buffered late events safely"
+  ],
+  "stages": [
+    {
+      "id": "brief_clarify",
+      "title": "Brief & clarify",
+      "goal": "Confirm write rate, cardinality, retention tiers, alert freshness, and late-arrival window.",
+      "prompt": "Ask clarifying questions about datapoints/sec, unique metric series (cardinality), retention periods, and approximate vs. exact counts.",
+      "skipAllowed": true,
+      "checklist": [
+        "Confirm data points/sec and active unique time-series cardinality",
+        "Clarify raw vs. downsampled retention (e.g., 7d raw, 1y rollups)",
+        "Confirm alert evaluation latency target (< 1 min)",
+        "Ask how late-arriving / out-of-order events should be handled"
+      ],
+      "starterQuestions": [
+        "How many metric data points/sec and unique label combinations do we ingest?",
+        "How long do we keep raw granularity vs. downsampled 1m/1h rollups?",
+        "Are slight approximations acceptable for high-cardinality dashboard queries?"
+      ],
+      "exampleFormat": {
+        "label": "Example checkpoint structure",
+        "lines": [
+          "Ingest: [points/s, active series cardinality]",
+          "Retention: [raw 7d -> 1m 30d -> 1h 13m]",
+          "Alerts: evaluate sliding windows within 30–60s"
+        ]
+      },
+      "tip": "Label cardinality (e.g., putting `userId` in a metric tag!) kills TSDBs faster than raw QPS."
+    },
+    {
+      "id": "interfaces_data",
+      "title": "Interfaces & data",
+      "goal": "Define batched ingest API, series identity/label hash, windowing, and rollup schema.",
+      "prompt": "Specify batch ingestion, query API, series schema, cardinality caps, and idempotent window aggregation keys.",
+      "skipAllowed": true,
+      "checklist": [
+        "Batch/compress ingest payloads (gzip/protobuf) with tenant quotas",
+        "Separate immutable series metadata index `(metric + sorted labels -> seriesId)` from `(seriesId, ts, value)` blocks",
+        "Enforce per-tenant cardinality limits to block runaway tags"
+      ],
+      "starterQuestions": [
+        "Should agents push metrics via HTTP/gRPC or should the server pull/scrape targets?"
+      ],
+      "exampleFormat": {
+        "label": "Example checkpoint structure",
+        "lines": [
+          "Ingest: POST /metrics/batch (compressed, tenant auth, idempotent batchId)",
+          "Storage: seriesId -> columnar/delta-encoded time blocks (TSDB)",
+          "Rollup key: (tenantId, seriesId, windowStart, granularity)"
+        ]
+      },
+      "tip": "Delta + gorilla-style floating-point compression shrinks metric storage dramatically."
+    },
+    {
+      "id": "high_level_design",
+      "title": "High-level design",
+      "goal": "Draw collectors -> durable stream -> stream aggregator & TSDB writer -> downsampler -> query & alert engines.",
+      "prompt": "Sketch agents/collectors, ingest API, durable partitioned log (e.g., Kafka), stream window aggregators, TSDB storage, rollup compactor, dashboard query API, and alert evaluator.",
+      "skipAllowed": true,
+      "checklist": [
+        "Buffer bursts behind a durable partitioned log (keyed by tenant/series)",
+        "Separate hot recent-data path (dashboards/alerts) from cold rolled-up history",
+        "Route alert firing through deduplication/grouping & cooldown suppression"
+      ],
+      "starterQuestions": [
+        "Should alert rules run inline on the stream aggregator or query the TSDB periodically?"
+      ],
+      "exampleFormat": {
+        "label": "Example checkpoint structure",
+        "lines": [
+          "Ingest: Agents -> Ingest LB -> Durable Log -> TSDB Writer + Stream Window Aggregator",
+          "Alerting: Rule Evaluator -> Dedup/Cooldown -> Notification Service",
+          "Read: Dashboard -> Query Router (hot TSDB + cold rollups)"
+        ]
+      },
+      "tip": "Submitting your baseline triggers a late-data replay constraint."
+    },
+    {
+      "id": "deep_dive",
+      "title": "Deep dive",
+      "goal": "Handle an upstream region replaying 1 hour of buffered late events without false alerts or corrupted counts.",
+      "prompt": "Adapt your design for the 1-hour late replay: watermarks, separate live vs. backfill lanes, idempotent window updates, and alert suppression.",
+      "skipAllowed": true,
+      "checklist": [
+        "Separate real-time lane from backfill/replay lane so live dashboards & alerts stay fast",
+        "Use event-time vs. ingestion-time watermarks; allow bounded late recomputation of historical rollups",
+        "Deduplicate replayed batches (batchId / eventId) so counters aren't double-counted",
+        "Suppress stale paging alerts for hour-old events (record incident history without waking on-call!)"
+      ],
+      "starterQuestions": [
+        "How do we update historical dashboards with the replayed hour without double-counting?"
+      ],
+      "exampleFormat": {
+        "label": "Example checkpoint structure",
+        "lines": [
+          "Lanes: Live stream (normal SLA) vs. Late replay topic (throttled backfill)",
+          "Windowing: event-time bucket recompute + idempotent dedupe keys",
+          "Alerts: check `now - eventTime <= alertMaxAge` before paging on-call",
+          "Metrics: consumer lag, late-event %, suppressed stale alerts"
+        ]
+      },
+      "tip": "Explicitly separating event time from processing time is the single biggest win in observability pipelines."
+    },
+    {
+      "id": "wrap_debrief",
+      "title": "Wrap & debrief",
+      "goal": "Summarize approximate vs. exact counts and push vs. pull trade-offs.",
+      "prompt": "Summarize your hardest trade-off (exact vs. approximate streaming counts, or storage vs. granularity), one downside, and a viable alternative.",
+      "skipAllowed": false,
+      "checklist": [
+        "Compare exact vs. approximate (e.g., HyperLogLog/DDSketch) or push vs. pull",
+        "Name one concrete downside",
+        "Describe one viable alternative"
+      ],
+      "starterQuestions": [
+        "How would DDSketch/HLL change memory usage for p99 latency and unique counts?"
+      ],
+      "exampleFormat": {
+        "label": "Example checkpoint structure",
+        "lines": [
+          "Trade-off: exact raw storage + rollups vs. sketch-based approximate percentiles",
+          "Downside: bounded approximation error or higher storage bill",
+          "Alternative: pull-based regional scraping (Prometheus federation)"
+        ]
+      },
+      "tip": "Submit this final checkpoint, then click Finish to receive your debrief."
+    }
+  ],
+  "facts": [
+    { "id": "ma_volume", "category": "volume", "topics": ["volume", "scale", "points", "qps", "cardinality", "series"], "canonicalAnswer": "1M metric data points/second average (3M/s burst) across ~10M active unique time series (one point every 10s).", "relatedStage": "brief_clarify", "disclosurePolicy": "on_request" },
+    { "id": "ma_retention", "category": "retention", "topics": ["retention", "downsample", "rollup", "raw", "history", "ttl"], "canonicalAnswer": "Keep raw 10-second points for 7 days, 1-minute rollups for 30 days, and 1-hour rollups for 13 months.", "relatedStage": "brief_clarify", "disclosurePolicy": "on_request" },
+    { "id": "ma_alerts", "category": "alerting", "topics": ["alert", "threshold", "sla", "latency", "window", "pager"], "canonicalAnswer": "Live threshold alerts should fire within 60 seconds of a breach, with deduplication/cooldown to avoid alert storms.", "relatedStage": "brief_clarify", "disclosurePolicy": "on_request" },
+    { "id": "ma_approx", "category": "accuracy", "topics": ["exact", "approximate", "hll", "percentile", "sketch", "count"], "canonicalAnswer": "Exact counts are expected for counters/billing-free SLIs within the live window; approximate sketches (e.g., t-digest/DDSketch) are encouraged for percentiles.", "relatedStage": "interfaces_data", "disclosurePolicy": "open_choice" },
+    { "id": "ma_scope", "category": "scope", "topics": ["logs", "traces", "apm", "sql", "full-text"], "canonicalAnswer": "Full-text log indexing and distributed tracing are out of scope—focus strictly on numeric metrics and threshold alerts.", "relatedStage": "brief_clarify", "disclosurePolicy": "out_of_scope" }
+  ],
+  "constraints": [
+    {
+      "id": "region_replays_one_hour_late",
+      "eligibleAfterStage": "high_level_design",
+      "title": "Upstream region replays 1 hour of buffered late events",
+      "displayText": "A disconnected upstream region finally reconnects and dumps 1 hour of buffered metric events (plus a few duplicates) onto your ingestion endpoint at 3× normal rate. Dashboards need accurate historical graphs, live alerts must stay fast, and on-call engineers must NOT get paged for hour-old spikes.",
+      "expectedReasoning": "Split live traffic from late/backfill events (`now - eventTime > watermark`) into a separate throttled backfill lane so live dashboards & alerts aren't delayed by consumer lag. Use event-time windowing with idempotent batch/series dedupe (avoiding double-counting), recompute/merge affected 1m/1h rollups cleanly, enforce a max-age gate on paging alerts (`eventTime` within window; record retrospective anomalies separately), and monitor consumer lag, late-event %, and cardinality/backpressure.",
+      "scoringAnchors": [
+        "Separates live vs. late backfill ingestion so real-time alerts stay under 60s",
+        "Uses event-time bucketing + deduplication to prevent double-counting",
+        "Suppresses stale paging alerts for hour-old breaches while updating history accurately",
+        "Tracks lag, late-arrival ratio, and backpressure metrics"
+      ]
+    }
+  ],
+  "hints": {
+    "brief_clarify": [
+      { "id": "ma_bc_1", "order": 1, "text": "Ask about data points/sec, unique label cardinality, and retention tiers." },
+      { "id": "ma_bc_2", "order": 2, "text": "Clarify how late-arriving data should affect live alerts vs. historical graphs." }
+    ],
+    "interfaces_data": [
+      { "id": "ma_id_1", "order": 1, "text": "Separate series metadata index (tags -> seriesId) from compact `(seriesId, ts, val)` time blocks." },
+      { "id": "ma_id_2", "order": 2, "text": "Cap per-tenant tag cardinality so one bad `userId` label doesn't OOM your index." }
+    ],
+    "high_level_design": [
+      { "id": "ma_hld_1", "order": 1, "text": "Put a durable partitioned log between collectors and writers to absorb bursts." },
+      { "id": "ma_hld_2", "order": 2, "text": "Evaluate alert rules from recent hot data + add deduplication/cooldown before paging." }
+    ],
+    "deep_dive": [
+      { "id": "ma_dd_1", "order": 1, "text": "Route events older than the live watermark to a throttled backfill lane so live latency stays flat." },
+      { "id": "ma_dd_2", "order": 2, "text": "Suppress paging alerts when `now - eventTime` exceeds the live alert window—never wake on-call for an hour-old blip." }
+    ],
+    "wrap_debrief": [
+      { "id": "ma_wd_1", "order": 1, "text": "Contrast exact counts vs. mergeable sketches (HLL/DDSketch) for percentiles & cardinality." }
+    ]
+  },
+  "rubric": [
+    {
+      "id": "framing_priorities",
+      "title": "Framing and priorities",
+      "weight": 20,
+      "stages": ["brief_clarify"],
+      "anchors": {
+        "1": "Treats metrics like normal CRUD rows with no scale or cardinality thought.",
+        "2": "States QPS loosely without retention tiers, alert SLA, or late arrivals.",
+        "3": "Clarifies 1M pts/s, 10M cardinality, 7d/30d/13m tiers, 60s alerts, and scope bounds.",
+        "4": "Flags high-cardinality tag explosions and event-time vs. ingestion-time immediately."
+      },
+      "alternateApproaches": ["Push collectors vs. pull scraping"],
+      "commonOmissions": ["Per-tenant cardinality quotas", "Batch compression"],
+      "minimumEvidence": "Volume, cardinality, retention, and alert freshness framing.",
+      "followUpFocus": "Verify why raw 10s points aren't kept for 13 months."
+    },
+    {
+      "id": "tsdb_alert_pipeline",
+      "title": "Ingestion, TSDB rollups and alerting",
+      "weight": 30,
+      "stages": ["interfaces_data", "high_level_design"],
+      "anchors": {
+        "1": "Writes raw metrics straight to an unindexed relational table and scans all rows for alerts.",
+        "2": "Draws queue + TSDB loosely without rollups, metadata separation, or alert cooldown.",
+        "3": "Buffers via durable log, separates series index from time blocks, adds downsampling tiers, and deduplicates alerts.",
+        "4": "Covers gorilla/delta compression, shard-by-tenant/series, hot/cold query router, and cardinality protection."
+      },
+      "alternateApproaches": [
+        "Kafka -> Flink/stream rollups + TSDB (ClickHouse/Timescale/custom)",
+        "Regional collectors -> compacted block upload to object store (Thanos/Mimir style)"
+      ],
+      "commonOmissions": ["Alert deduplication/cooldown", "Series-index memory growth"],
+      "minimumEvidence": "Pipeline diagram, batch/rollup schema, and hot/cold query path.",
+      "followUpFocus": "Ask how a 6-month dashboard query avoids reading millions of raw 10s samples."
+    },
+    {
+      "id": "late_replay_handling",
+      "title": "Late-arriving replay and alert safety",
+      "weight": 35,
+      "stages": ["deep_dive"],
+      "anchors": {
+        "1": "Replays trigger false pages and stall live alerts or double-count metrics.",
+        "2": "Mentions backpressure casually without event-time watermarks, dedupe, or alert suppression.",
+        "3": "Isolates backfill lane, uses event-time bucketing + dedupe, suppresses hour-old pages, and tracks lag metrics.",
+        "4": "Safely recomputes affected historical rollups/blocks idempotently while bounding memory/IO under 3× surge."
+      },
+      "alternateApproaches": [
+        "Dual Kafka topics (live vs. late-replay) with independent consumer budgets",
+        "Event-time watermarked window + immutable block compaction/merge"
+      ],
+      "commonOmissions": ["Double-counting duplicated replay batches", "Waking on-call for stale breaches"],
+      "minimumEvidence": "Constraint response for the 1-hour regional replay at 3× rate.",
+      "followUpFocus": "Ask how historical rollups are updated idempotently if the replay retries."
+    },
+    {
+      "id": "communication_tradeoffs",
+      "title": "Communication and trade-offs",
+      "weight": 15,
+      "stages": ["wrap_debrief"],
+      "anchors": {
+        "1": "No clear trade-off stated.",
+        "2": "Generic buzzwords.",
+        "3": "Names main trade-off, downside, and viable alternative.",
+        "4": "Articulates exact vs. sketch trade-offs (mergeability + memory bounds) cleanly."
+      },
+      "alternateApproaches": ["Exact raw retention vs. sketch-based approximate aggregation"],
+      "commonOmissions": ["Operational cost of late-data backfill windows"],
+      "minimumEvidence": "Wrap-up trade-off, downside, and alternative.",
+      "followUpFocus": "Ask when you'd drop push ingestion for regional pull scraping."
+    }
+  ],
+  "nextPracticeSlugs": ["key-value-store", "web-crawler"]
+}

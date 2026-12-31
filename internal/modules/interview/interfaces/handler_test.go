@@ -141,10 +141,10 @@ func (s *memStore) SetQuestionBookmark(_ context.Context, ownerID, slug string, 
 	return domain.UserQuestionProgress{Status: "not_started", Bookmarked: bookmarked}, nil
 }
 func (s *memStore) GetUserProgressSummary(context.Context, string) (domain.UserProgressSummary, error) {
-	return domain.UserProgressSummary{LiveCount: len(s.cat.All())}, nil
+	return domain.UserProgressSummary{LiveCount: len(s.cat.ListPublished(content.QuestionQuery{}))}, nil
 }
 func (s *memStore) GetUserProgressDashboard(context.Context, string, time.Time) (domain.UserProgressDashboard, error) {
-	return domain.UserProgressDashboard{Summary: domain.UserProgressSummary{LiveCount: len(s.cat.All())}}, nil
+	return domain.UserProgressDashboard{Summary: domain.UserProgressSummary{LiveCount: len(s.cat.ListPublished(content.QuestionQuery{}))}}, nil
 }
 func (s *memStore) IsNonAnonymousAccount(_ context.Context, userID string) (bool, error) {
 	return userID != "anon-user", nil

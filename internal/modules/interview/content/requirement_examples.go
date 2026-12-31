@@ -6,7 +6,7 @@ import (
 	"github.com/drawbit/backend/internal/modules/interview/domain"
 )
 
-// These optional coaching examples belong to the original published versions.
+// These optional coaching examples belong to the original published versions (and v2 errata patches).
 // They supplement the requirement hints without changing the immutable manifests.
 var requirementExamplesV1 = map[string]domain.RequirementExamples{
 	"webhook-delivery": {
@@ -75,7 +75,7 @@ var requirementExamplesV1 = map[string]domain.RequirementExamples{
 func PopulateAttemptViews(attempt *domain.Attempt, q domain.QuestionManifest, now time.Time) {
 	domain.PopulateAttemptViews(attempt, q, now)
 	attempt.RequirementExamples = nil
-	if attempt.Mode == domain.ModeGuided && q.Version == 1 && len(attempt.ShownHints[domain.StageBriefClarify]) > 0 {
+	if attempt.Mode == domain.ModeGuided && (q.Version == 1 || q.Version == 2) && len(attempt.ShownHints[domain.StageBriefClarify]) > 0 {
 		if examples, ok := requirementExamplesV1[q.Slug]; ok {
 			attempt.RequirementExamples = &examples
 		}

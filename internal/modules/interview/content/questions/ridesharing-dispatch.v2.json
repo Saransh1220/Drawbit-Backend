@@ -1,0 +1,262 @@
+{
+  "slug": "ridesharing-dispatch",
+  "version": 2,
+  "policyVersion": 1,
+  "rubricVersion": 2,
+  "published": true,
+  "lifecycleStatus": "published",
+  "sortOrder": 13,
+  "title": "Nearby driver matching & live location",
+  "difficulty": "advanced",
+  "estimatedMinutes": 50,
+  "topics": ["realtime", "storage", "reliability"],
+  "summary": "Design high-frequency driver location ingestion, geospatial proximity search, atomic trip dispatch, and hot-cell stadium spike handling.",
+  "brief": "A city mobility platform tracks moving drivers every few seconds so riders can see nearby cars, request a trip, and get matched to an available driver quickly without double-assigning the same driver to two riders.",
+  "startingInstructions": "Separate ephemeral high-write location indexing from durable transactional trip matching. Compare geospatial indexing approaches explicitly.",
+  "candidateGoals": [
+    "Ingest high-frequency driver GPS pings without hammering durable trip storage",
+    "Query nearby available drivers rapidly using geospatial cells (Geohash / H3 / Quadtree)",
+    "Match and reserve a driver atomically without double-dispatch",
+    "Absorb extreme localized density spikes (e.g., stadium exit)"
+  ],
+  "stages": [
+    {
+      "id": "brief_clarify",
+      "title": "Brief & clarify",
+      "goal": "Confirm active drivers, ping interval, match radius, SLA, and payment/routing scope.",
+      "prompt": "Ask clarifying questions about active drivers, location frequency, match latency, and what's outside scope.",
+      "skipAllowed": true,
+      "checklist": [
+        "Confirm active online drivers and GPS ping rate (writes/sec)",
+        "Confirm nearby search radius and trip matching latency target",
+        "Confirm single-assignment invariant (one driver, one active offer/trip)",
+        "Clarify whether turn-by-turn routing/maps & billing are out of scope"
+      ],
+      "starterQuestions": [
+        "How many active drivers send GPS pings simultaneously, and how often?",
+        "What latency do we target to find nearby cars and confirm a match?",
+        "Are turn-by-turn navigation, surge pricing, and payments out of scope?"
+      ],
+      "exampleFormat": {
+        "label": "Example checkpoint structure",
+        "lines": [
+          "Writes: [active drivers / ping interval = loc updates/s]",
+          "Reads: nearby K drivers within 3–5 km, match within a few seconds",
+          "Invariant: never double-assign the same driver"
+        ]
+      },
+      "tip": "Ephemeral location data (OK to drop 1 ping) should NEVER share the same hot write path as durable trip state."
+    },
+    {
+      "id": "interfaces_data",
+      "title": "Interfaces & data",
+      "goal": "Define location update, nearby search, and trip/offer APIs plus geospatial cell schema.",
+      "prompt": "Outline endpoints/events, geospatial indexing choice (H3/Geohash/Quadtree), TTL eviction of stale drivers, and atomic trip state machine.",
+      "skipAllowed": true,
+      "checklist": [
+        "Encode driver location into cell ID (Geohash/H3) with short TTL (e.g., 15–30s)",
+        "Query center cell + neighboring cells to avoid edge-boundary blind spots",
+        "Model driver availability atomically (`AVAILABLE -> OFFERED -> ASSIGNED`) with offer timeout"
+      ],
+      "starterQuestions": [
+        "How should we avoid missing a driver who is 100 meters away across a grid boundary?"
+      ],
+      "exampleFormat": {
+        "label": "Example checkpoint structure",
+        "lines": [
+          "Index: geo cell -> active driver IDs + (lat, lng, updatedAt, status) with 20s TTL",
+          "Match DB: Trip(id, status, riderId, driverId) + conditional driver lock"
+        ]
+      },
+      "tip": "Always search the target cell plus its adjacent neighbor cells (ring of 9/7 cells)."
+    },
+    {
+      "id": "high_level_design",
+      "title": "High-level design",
+      "goal": "Draw WS/gRPC location ingest -> geo index, rider search path, matching engine, atomic trip DB, and driver dispatch.",
+      "prompt": "Sketch drivers, location gateways, in-memory geo index, rider API, matching/dispatch service, trip DB, and push/WS notification to driver.",
+      "skipAllowed": true,
+      "checklist": [
+        "Separate high-throughput location ingest from durable Trip DB",
+        "Show in-memory sharded geo index partitioned by city/region",
+        "Show offer-accept flow with short timeout + fallback to next closest driver"
+      ],
+      "starterQuestions": [
+        "Should location pings update the index immediately or be buffered/coalesced?"
+      ],
+      "exampleFormat": {
+        "label": "Example checkpoint structure",
+        "lines": [
+          "Location: Driver -> Gateway -> Location Service -> In-memory Geo Index (TTL)",
+          "Dispatch: Rider -> Trip Service -> Geo Search -> Offer (CAS lock driver, 15s timeout) -> Trip DB"
+        ]
+      },
+      "tip": "Submitting your baseline reveals a stadium-event localized hot-cell constraint."
+    },
+    {
+      "id": "deep_dive",
+      "title": "Deep dive",
+      "goal": "Handle 50× localized request density in a single stadium cell without breaking nearby matching or double-assigning.",
+      "prompt": "Adapt your design for a massive post-concert surge in one cell: adaptive cell sizing, write/read throttling, ETA fan-out reduction, and atomic fairness.",
+      "skipAllowed": true,
+      "checklist": [
+        "Subdivide hot cells dynamically (adaptive Quadtree or finer H3 resolution) or cap sampled candidates",
+        "Throttle/coalesce rider polling & driver ping intervals (adaptive 2s -> 8s under load)",
+        "Use approximate straight-line filter before expensive routing/ETA service calls",
+        "Maintain atomic single-driver reservation + track hot-cell lag, match rate, & double-assign = 0"
+      ],
+      "starterQuestions": [
+        "How do we keep the ETA routing service from melting when 20,000 riders open the map at once?"
+      ],
+      "exampleFormat": {
+        "label": "Example checkpoint structure",
+        "lines": [
+          "Hot cell: finer H3/Quadtree split + cap returned map pins + cached cell-level ETA",
+          "Backpressure: batch dispatch queue per cell + single-driver CAS offer lock",
+          "Metrics: match latency p95, driver-offer contention %, ETA cache hit %"
+        ]
+      },
+      "tip": "Pre-computing coarse pickup-zone ETAs avoids running 20,000 identical routing lookups."
+    },
+    {
+      "id": "wrap_debrief",
+      "title": "Wrap & debrief",
+      "goal": "Compare Quadtree vs. Geohash/H3 and explain one operational trade-off.",
+      "prompt": "Summarize your main geospatial/matching trade-off, one downside accepted, and a viable alternative.",
+      "skipAllowed": false,
+      "checklist": [
+        "Compare Quadtree vs. fixed-grid Geohash/H3",
+        "State one concrete downside",
+        "Describe one viable alternative"
+      ],
+      "starterQuestions": [
+        "What changes when matching requires road-network ETA rather than straight-line distance?"
+      ],
+      "exampleFormat": {
+        "label": "Example checkpoint structure",
+        "lines": [
+          "Trade-off: fixed H3/Geohash (simple sharding) vs. Quadtree (adaptive density)",
+          "Downside: uneven cell hotspots without splitting/capping",
+          "Alternative: city-sharded in-memory Quadtree rebuilt asynchronously"
+        ]
+      },
+      "tip": "Submit this final checkpoint, then click Finish to receive your debrief."
+    }
+  ],
+  "facts": [
+    { "id": "rd_volume", "category": "volume", "topics": ["volume", "drivers", "riders", "ping", "qps", "scale", "gps"], "canonicalAnswer": "500,000 active online drivers sending GPS updates every 4 seconds (~125,000 location writes/sec). Peak ~15,000 trip requests/sec globally.", "relatedStage": "brief_clarify", "disclosurePolicy": "on_request" },
+    { "id": "rd_sla", "category": "latency", "topics": ["latency", "sla", "match", "search", "radius", "km"], "canonicalAnswer": "Nearby-car map queries should return in < 150 ms p95 within 3–5 km; driver offer dispatch starts within 2 seconds.", "relatedStage": "brief_clarify", "disclosurePolicy": "on_request" },
+    { "id": "rd_invariant", "category": "consistency", "topics": ["double", "duplicate", "assign", "race", "lock", "atomic"], "canonicalAnswer": "A driver must never hold two accepted active trips simultaneously; an unanswered offer expires after 15 seconds.", "relatedStage": "interfaces_data", "disclosurePolicy": "on_request" },
+    { "id": "rd_staleness", "category": "location", "topics": ["stale", "offline", "ttl", "dropout", "fresh"], "canonicalAnswer": "If a driver sends no ping for 20–30 seconds, treat them as offline/unavailable for dispatch.", "relatedStage": "interfaces_data", "disclosurePolicy": "on_request" },
+    { "id": "rd_scope", "category": "scope", "topics": ["map", "routing", "navigation", "pricing", "surge", "payment", "billing"], "canonicalAnswer": "Map tile rendering, turn-by-turn routing internals, surge pricing models, and payments are outside scope (treat ETA lookup as a conceptual external service).", "relatedStage": "brief_clarify", "disclosurePolicy": "out_of_scope" }
+  ],
+  "constraints": [
+    {
+      "id": "stadium_hot_cell_spike",
+      "eligibleAfterStage": "high_level_design",
+      "title": "Stadium exit triggers 50× density in a single cell",
+      "displayText": "An 80,000-person concert ends. Suddenly 25,000 riders open the app and request rides inside the exact same 1 km² cell while hundreds of drivers crawl slowly nearby—overloading one geo shard, hammering ETA lookups, and causing fierce offer contention.",
+      "expectedReasoning": "Eliminate single-cell shard overload via adaptive subdivision (finer H3/Quadtree cells) or cell-level replication/sharding. Cut wasted load via cached coarse cell-to-zone ETAs, adaptive ping/poll intervals, and capped nearby candidates before routing calls. Keep dispatch fair and race-free via atomic single-driver reservation locks + bounded queued matching per hotspot (preventing 25k riders fighting over the same 5 cars).",
+      "scoringAnchors": [
+        "Identifies single geo-cell shard & ETA fan-out bottleneck",
+        "Adds hot-cell subdivision/sharding or cached candidate sampling",
+        "Prevents repeated double-offers on the same nearest driver via atomic lock + queue/batch matching",
+        "Names hotspot metrics (cell latency, ETA cache hit %, offer collision rate)"
+      ]
+    }
+  ],
+  "hints": {
+    "brief_clarify": [
+      { "id": "rd_bc_1", "order": 1, "text": "Ask how often active drivers ping GPS and calculate total writes/sec." },
+      { "id": "rd_bc_2", "order": 2, "text": "Confirm trip double-assignment is strictly disallowed and clarify ETA/billing scope." }
+    ],
+    "interfaces_data": [
+      { "id": "rd_id_1", "order": 1, "text": "Query center cell + adjacent neighbor cells so nearby cars across a grid line aren't missed." },
+      { "id": "rd_id_2", "order": 2, "text": "Keep location records ephemeral with a 20–30s TTL so dropped drivers disappear automatically." }
+    ],
+    "high_level_design": [
+      { "id": "rd_hld_1", "order": 1, "text": "Separate high-volume ephemeral GPS writes from the durable transactional Trip database." },
+      { "id": "rd_hld_2", "order": 2, "text": "Use an atomic `OFFERED` lease (15s timeout) so two dispatchers don't ping the same driver." }
+    ],
+    "deep_dive": [
+      { "id": "rd_dd_1", "order": 1, "text": "Cache coarse pickup-zone ETAs and filter by straight-line radius before calling the routing service." },
+      { "id": "rd_dd_2", "order": 2, "text": "Batch-match queued hotspot requests rather than letting 25,000 riders race over the same nearest car." }
+    ],
+    "wrap_debrief": [
+      { "id": "rd_wd_1", "order": 1, "text": "Compare fixed-cell Geohash/H3 against adaptive Quadtree balancing." }
+    ]
+  },
+  "rubric": [
+    {
+      "id": "framing_priorities",
+      "title": "Framing and priorities",
+      "weight": 20,
+      "stages": ["brief_clarify"],
+      "anchors": {
+        "1": "Confuses ephemeral GPS writes with durable bookings or skips scale math.",
+        "2": "Covers basic rider/driver flow without write QPS or concurrency invariants.",
+        "3": "Quantifies 125k writes/sec, defines search radius/SLA, and states single-assignment invariant.",
+        "4": "Distinguishes eventual map display from strict atomic offer assignment cleanly."
+      },
+      "alternateApproaches": ["Sequential offer-with-timeout vs. batch bipartite matching"],
+      "commonOmissions": ["Driver ping staleness / offline TTL", "Map/routing external boundary"],
+      "minimumEvidence": "Clarified GPS write rate, latency, scope, and invariants.",
+      "followUpFocus": "Verify location writes/sec calculation."
+    },
+    {
+      "id": "geo_ingest_matching",
+      "title": "Geo indexing, ingest and atomic dispatch",
+      "weight": 30,
+      "stages": ["interfaces_data", "high_level_design"],
+      "anchors": {
+        "1": "Runs full-table distance scans in SQL or writes every GPS ping straight into the trip DB.",
+        "2": "Mentions Geohash or an in-memory geo store loosely without neighbor search, TTL, or atomic offer lock.",
+        "3": "Separates ephemeral geo index (neighbor queries + TTL) from atomic Trip/Driver dispatch flow.",
+        "4": "Details region/city sharding, driver state machine with offer expiry, and optional trip breadcrumb history stream."
+      },
+      "alternateApproaches": [
+        "Geohash/H3 cells in sharded Redis/in-memory index",
+        "In-memory Quadtree per city updated asynchronously"
+      ],
+      "commonOmissions": ["Cell-boundary edge case (missing neighbor cells)", "Atomic lock on `OFFERED` state"],
+      "minimumEvidence": "Geo index design, TTL, dispatch state machine, and full board diagram.",
+      "followUpFocus": "Ask how two riders racing for the last driver in a block are resolved."
+    },
+    {
+      "id": "stadium_hotspot_handling",
+      "title": "Localized stadium surge and contention",
+      "weight": 35,
+      "stages": ["deep_dive"],
+      "anchors": {
+        "1": "Leaves one geo shard and routing service melting under 25k concurrent requests.",
+        "2": "Adds generic autoscaling without cell splitting, ETA reduction, or match contention control.",
+        "3": "Addresses hot-cell balancing/capping, ETA caching/filtering, adaptive polling, and collision-free matching with SLIs.",
+        "4": "Adds batch/queue hotspot matching, pickup-zone smoothing, and graceful degradation of map pin density."
+      },
+      "alternateApproaches": [
+        "Adaptive H3 finer cell splitting + zone-level cached ETA matrix",
+        "Replicated read-only geo views + batched hotspot dispatch solver"
+      ],
+      "commonOmissions": ["ETA routing-service fan-out amplification", "Offer thrashing on same closest car"],
+      "minimumEvidence": "Constraint adaptation for the 80,000-person stadium exit.",
+      "followUpFocus": "Ask how you avoid sending 500 concurrent offers to the single car parked at Gate A."
+    },
+    {
+      "id": "communication_tradeoffs",
+      "title": "Communication and trade-offs",
+      "weight": 15,
+      "stages": ["wrap_debrief"],
+      "anchors": {
+        "1": "No clear trade-off stated.",
+        "2": "Generic buzzwords.",
+        "3": "Names main trade-off, downside, and viable alternative.",
+        "4": "Connects H3/Geohash vs. Quadtree operational complexity directly to spatial skew."
+      },
+      "alternateApproaches": ["Sequential nearest-driver dispatch vs. periodic global batch matching"],
+      "commonOmissions": ["Wait-time vs. ETA optimality trade-off in batch matching"],
+      "minimumEvidence": "Wrap-up trade-off, downside, and alternative.",
+      "followUpFocus": "Ask when sequential dispatch beats batch matching."
+    }
+  ],
+  "nextPracticeSlugs": ["chat-messaging", "metrics-alerting"]
+}
