@@ -1,0 +1,36 @@
+{
+  "questionSlug": "webhook-delivery",
+  "questionVersion": 1,
+  "designs": [
+    {
+      "id": "alt_partitioned_lanes",
+      "label": "Strong — Partitioned fast/slow lanes with transactional outbox",
+      "expectedStrengths": [
+        "Uses transactional outbox to commit order and event atomically",
+        "Computes 2k avg / 10k burst deliveries per second from fan-out",
+        "Routes slow destinations (>3s / repeated timeouts) to a quarantined slow lane with isolated workers"
+      ],
+      "expectedMissing": []
+    },
+    {
+      "id": "alt_shared_queue_admission",
+      "label": "Strong — Shared queue with per-destination concurrency budgets & circuit breaker",
+      "expectedStrengths": [
+        "Uses shared durable log with per-destination in-flight budget and admission fairness",
+        "Applies exponential backoff with jitter and merchant-scoped replay authorization",
+        "Tracks per-destination latency and healthy p95 first-delivery age"
+      ],
+      "expectedMissing": []
+    },
+    {
+      "id": "thin_sync_design",
+      "label": "Weak — Synchronous webhook call in checkout with unbounded retries",
+      "expectedStrengths": [],
+      "expectedMissing": [
+        "Fails to decouple ticket purchase from callback delivery",
+        "Omits durable handoff and idempotent event ID",
+        "Shared blocking HTTP call starves all merchants when one slows to 15s"
+      ]
+    }
+  ]
+}

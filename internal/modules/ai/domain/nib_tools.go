@@ -236,6 +236,9 @@ func (t *NibToolTurn) ApplyCall(call ToolCall) error {
 		if err := decodeStrictArgs(call.Arguments, &args); err != nil {
 			return err
 		}
+		if edit := t.Req.PlaygroundEdit; edit != nil && (edit.Revision == nil || args.BaseRevision == nil || *args.BaseRevision != *edit.Revision) {
+			return ErrProviderInvalidOutput("Nib returned a patch for a different Playground revision.")
+		}
 		patch, err := validatePlaygroundPatch(args)
 		if err != nil {
 			return err

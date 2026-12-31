@@ -1,0 +1,264 @@
+{
+  "slug": "collab-whiteboard",
+  "version": 1,
+  "policyVersion": 1,
+  "rubricVersion": 1,
+  "published": true,
+  "lifecycleStatus": "published",
+  "sortOrder": 14,
+  "title": "Collaborative board with offline edits",
+  "difficulty": "advanced",
+  "estimatedMinutes": 50,
+  "topics": ["realtime", "storage"],
+  "summary": "Design a real-time collaborative canvas/document engine supporting concurrent convergence, ephemeral presence, durable deltas, compaction, and offline revocation.",
+  "brief": "A distributed team workspace lets collaborators draw and edit shared boards together in real time—including brief offline editing on laptops or tablets. Design live operation sync, conflict convergence, durable persistence/snapshots, presence cursors, and access control.",
+  "startingInstructions": "Separate durable document convergence (CRDT/OT deltas + snapshots) from ephemeral presence/cursor traffic. Remember access can be revoked while someone is offline.",
+  "candidateGoals": [
+    "Achieve conflict-free convergence across concurrent online and offline edits (CRDT or OT)",
+    "Keep real-time presence/cursors decoupled from durable delta storage",
+    "Compact delta logs into periodic snapshots for fast board opens",
+    "Handle an offline participant who missed compaction AND had access revoked"
+  ],
+  "stages": [
+    {
+      "id": "brief_clarify",
+      "title": "Brief & clarify",
+      "goal": "Confirm board size, editors per room, offline duration, convergence model, and auth revocation.",
+      "prompt": "Ask clarifying questions about collaborators per board, offline editing window, object types, and access-revocation rules.",
+      "skipAllowed": true,
+      "checklist": [
+        "Confirm concurrent editors per board and total active boards",
+        "Clarify offline edit expectations (minutes vs. days)",
+        "Distinguish durable edits from ephemeral cursor/selection presence",
+        "Ask how access revocation behaves on cached/offline clients"
+      ],
+      "starterQuestions": [
+        "How many collaborators typically edit one board simultaneously?",
+        "How long might a collaborator edit offline before reconnecting?",
+        "If someone's access is revoked while offline, can their queued edits merge?"
+      ],
+      "exampleFormat": {
+        "label": "Example checkpoint structure",
+        "lines": [
+          "Scale: [active boards, <= 50 editors/board, ~10k elements]",
+          "Sync: real-time delta broadcast + offline convergence",
+          "Security: auth check on every connect AND write batch"
+        ]
+      },
+      "tip": "Always distinguish durable document state from ephemeral cursor traffic—cursors never need DB persistence."
+    },
+    {
+      "id": "interfaces_data",
+      "title": "Interfaces & data",
+      "goal": "Compare OT vs. CRDT, define delta envelope, vector/version clock, and snapshot schema.",
+      "prompt": "Choose OT or CRDT (justify for offline edits!), define durable delta records, compaction snapshots, and idempotency keys.",
+      "skipAllowed": true,
+      "checklist": [
+        "Justify CRDT (offline-friendly, commutative) vs. OT (server-ordered)",
+        "Include `boardId`, `clientId`, monotonic `opId`/`clock`, and `baseSnapshotSeq`",
+        "Keep durable delta log compactable into immutable base snapshots"
+      ],
+      "starterQuestions": [
+        "Why does offline editing push the design toward CRDTs over centralized OT?"
+      ],
+      "exampleFormat": {
+        "label": "Example checkpoint structure",
+        "lines": [
+          "Storage: BoardSnapshot(boardId, rev, stateBlob) + DeltaLog(boardId, seq, clientId, payload)",
+          "Transport: WS frames (update, ack, awareness/cursor)"
+        ]
+      },
+      "tip": "For rich objects (shapes/positions/styles), LWW-element maps or fractional ordering converge cleanly with bounded metadata."
+    },
+    {
+      "id": "high_level_design",
+      "title": "High-level design",
+      "goal": "Draw WS collab servers (sticky room routing), ephemeral pub/sub, delta log, snapshot compactor, and auth service.",
+      "prompt": "Sketch clients connecting to room-sticky collab gateways, separate ephemeral presence channel, durable append log, snapshot object store, and permission service.",
+      "skipAllowed": true,
+      "checklist": [
+        "Route all live editors of one board to the same collab room owner (or shared pub/sub)",
+        "Keep cursor/presence frames strictly in-memory / ephemeral pub/sub",
+        "Persist deltas durably in batches and compact asynchronously into snapshots",
+        "Authorize every join and write against current permissions"
+      ],
+      "starterQuestions": [
+        "What happens if a collab gateway crashes with uncompacted deltas in memory?"
+      ],
+      "exampleFormat": {
+        "label": "Example checkpoint structure",
+        "lines": [
+          "Live: Client -> WS Gateway (room-sticky) -> in-memory CRDT -> broadcast + batched Delta DB",
+          "Compact: Background worker -> Snapshot blob (object store) + advance snapshotSeq",
+          "Presence: separate unpersisted pub/sub channel"
+        ]
+      },
+      "tip": "Submitting your baseline triggers the offline compaction + revoked-access constraint."
+    },
+    {
+      "id": "deep_dive",
+      "title": "Deep dive",
+      "goal": "Handle a participant who was offline past compaction AND whose workspace access was revoked.",
+      "prompt": "Adapt your design for both halves of the edge case: missing compacted history (for authorized users) AND blocking/isolating stale writes from a revoked user.",
+      "skipAllowed": true,
+      "checklist": [
+        "Re-check authorization on reconnect AND on every incoming delta/snapshot request (never trust cached JWT alone)",
+        "Reject revoked user's queued offline deltas server-side; instruct client to stop syncing & offer safe local export/quarantine notice",
+        "For authorized users who missed compaction: return latest snapshot + tail deltas (full resync + local merge via CRDT, avoiding corrupt partial replay)",
+        "Name concrete metrics (rejected-revoked writes, snapshot lag, resync bytes/count)"
+      ],
+      "starterQuestions": [
+        "Should revoked edits immediately purge the client's local offline cache or warn the user?"
+      ],
+      "exampleFormat": {
+        "label": "Example checkpoint structure",
+        "lines": [
+          "Auth gate: WS handshake + live ACL version check -> instant kick & reject deltas on revoke",
+          "Compaction catch-up (authorized): snapshot + post-snapshot deltas -> CRDT merge",
+          "Metrics: compaction age, full-resync rate, ACL-rejected op count"
+        ]
+      },
+      "tip": "Keep ACL checks decoupled via a versioned permission token or pub/sub revocation kick to close open sockets immediately."
+    },
+    {
+      "id": "wrap_debrief",
+      "title": "Wrap & debrief",
+      "goal": "Summarize CRDT vs. OT trade-offs and metadata/tombstone compaction costs.",
+      "prompt": "Summarize your hardest trade-off (offline CRDT metadata growth vs. central OT simplicity), one downside, and a viable alternative.",
+      "skipAllowed": false,
+      "checklist": [
+        "Compare CRDT vs. OT honestly",
+        "Name one concrete downside (CRDT tombstone/state bloat or room stickiness)",
+        "Describe one viable alternative"
+      ],
+      "starterQuestions": [
+        "How do you safely garbage-collect CRDT tombstones without breaking offline devices?"
+      ],
+      "exampleFormat": {
+        "label": "Example checkpoint structure",
+        "lines": [
+          "Trade-off: CRDT offline convergence vs. extra state/tombstone overhead",
+          "Downside: larger snapshot sizes and careful compaction retention window",
+          "Alternative: centralized OT with single-writer room authority (online-first)"
+        ]
+      },
+      "tip": "Submit this final checkpoint, then click Finish to receive your debrief."
+    }
+  ],
+  "facts": [
+    { "id": "cw_volume", "category": "volume", "topics": ["volume", "scale", "editors", "boards", "elements", "qps"], "canonicalAnswer": "50,000 active collaborative boards concurrently, typically 2–20 live editors per board (max 50), up to 10,000 elements per board.", "relatedStage": "brief_clarify", "disclosurePolicy": "on_request" },
+    { "id": "cw_offline", "category": "offline", "topics": ["offline", "disconnect", "days", "sync", "conflict", "crdt", "ot"], "canonicalAnswer": "Users may edit offline for hours or several days and expect non-destructive merge when reconnecting if they still have access.", "relatedStage": "brief_clarify", "disclosurePolicy": "on_request" },
+    { "id": "cw_latency", "category": "latency", "topics": ["latency", "sla", "cursor", "presence", "realtime", "ms"], "canonicalAnswer": "Edits and cursors should appear to live collaborators within 150 ms p95 inside a region.", "relatedStage": "brief_clarify", "disclosurePolicy": "on_request" },
+    { "id": "cw_auth", "category": "security", "topics": ["auth", "revoke", "access", "acl", "permission", "security", "token"], "canonicalAnswer": "Workspace permissions can be revoked at any time—including while a member is disconnected. Revoked users must not push offline changes or fetch snapshots.", "relatedStage": "interfaces_data", "disclosurePolicy": "on_request" },
+    { "id": "cw_scope", "category": "scope", "topics": ["video", "audio", "comments", "export", "pdf", "ai"], "canonicalAnswer": "Video calls, PDF export pipelines, and commenting threads are out of scope.", "relatedStage": "brief_clarify", "disclosurePolicy": "out_of_scope" }
+  ],
+  "constraints": [
+    {
+      "id": "offline_missed_compaction_and_revoked",
+      "eligibleAfterStage": "high_level_design",
+      "title": "Offline user misses compaction AND had access revoked",
+      "displayText": "A collaborator went offline for 4 days with local edits queued. During that time, the delta log was compacted past their last synced cursor, AND an admin removed them from the workspace. Now their laptop reconnects and sends a batch of old deltas.",
+      "expectedReasoning": "Enforce server-side authorization FIRST (before inspecting/merging deltas or serving snapshots) using current ACL state / revocation version—never trust stale JWT claims alone. Reject the revoked batch cleanly with an explicit revocation code (disconnect socket, stop auto-retry, never contaminate shared board state; discuss safe client handling). Also explain how an *authorized* offline user who missed compaction safely recovers via latest snapshot + tail deltas (and CRDT state merge without data loss).",
+      "scoringAnchors": [
+        "Enforces live ACL/revocation check before accepting offline delta batch",
+        "Rejects revoked writes without leaking current board snapshot or history",
+        "Explains snapshot + tail-delta resync protocol for authorized stale cursors",
+        "Addresses tombstone/retention window and ACL-denial/resync observability"
+      ]
+    }
+  ],
+  "hints": {
+    "brief_clarify": [
+      { "id": "cw_bc_1", "order": 1, "text": "Ask about max editors per board, offline duration, and whether access can be revoked offline." },
+      { "id": "cw_bc_2", "order": 2, "text": "Separate durable board edits from ephemeral cursor/selection updates right away." }
+    ],
+    "interfaces_data": [
+      { "id": "cw_id_1", "order": 1, "text": "Compare CRDT (great offline merge) vs. OT (simpler server-ordered online)." },
+      { "id": "cw_id_2", "order": 2, "text": "Include a `snapshotSeq` cursor so clients know when their local delta base has been compacted." }
+    ],
+    "high_level_design": [
+      { "id": "cw_hld_1", "order": 1, "text": "Route editors of the same board to one stateful room owner (or shared Redis pub/sub) to avoid cross-node conflicts." },
+      { "id": "cw_hld_2", "order": 2, "text": "Compact delta logs into periodic snapshots asynchronously so loading a board never replays 100k ops." }
+    ],
+    "deep_dive": [
+      { "id": "cw_dd_1", "order": 1, "text": "Check current workspace ACLs on reconnect AND every write batch—not just at initial login." },
+      { "id": "cw_dd_2", "order": 2, "text": "For authorized stale cursors, fall back to full snapshot + tail delta CRDT merge instead of failing." }
+    ],
+    "wrap_debrief": [
+      { "id": "cw_wd_1", "order": 1, "text": "Discuss CRDT tombstone/metadata growth vs. online-first centralized OT." }
+    ]
+  },
+  "rubric": [
+    {
+      "id": "framing_priorities",
+      "title": "Framing and priorities",
+      "weight": 20,
+      "stages": ["brief_clarify"],
+      "anchors": {
+        "1": "Treats collaborative editing as plain REST last-write-wins overwrite.",
+        "2": "Mentions WebSockets without offline window, presence separation, or ACL revocation.",
+        "3": "Clarifies concurrency, offline merge expectations, presence vs. durable split, and revocation rules.",
+        "4": "Frames cursor staleness & tombstone compaction explicitly as core design pressures."
+      },
+      "alternateApproaches": ["CRDT (Yjs/Automerge-style) vs. server-authoritative OT"],
+      "commonOmissions": ["Revocation while disconnected", "Keeping cursors out of durable log"],
+      "minimumEvidence": "Clarified concurrency, offline duration, latency, and revocation.",
+      "followUpFocus": "Check why they chose CRDT vs. OT for this offline spec."
+    },
+    {
+      "id": "convergence_compaction_architecture",
+      "title": "Convergence, presence and compaction",
+      "weight": 30,
+      "stages": ["interfaces_data", "high_level_design"],
+      "anchors": {
+        "1": "Persists every mouse-move cursor to DB or lacks durable delta recovery.",
+        "2": "Mentions CRDT/OT loosely without snapshot compaction or room routing.",
+        "3": "Uses room-sticky gateways, separate ephemeral presence channel, durable batched deltas, and periodic snapshots.",
+        "4": "Covers gateway crash recovery from WAL/delta log, idempotent op IDs, and snapshot cursor protocol."
+      },
+      "alternateApproaches": [
+        "Room-sticky stateful server flushing batches to Postgres/object store",
+        "Stateless WS gateways coordinating over Redis Streams + compactor"
+      ],
+      "commonOmissions": ["Durable flush before acknowledging edits", "Fast initial board load via snapshot"],
+      "minimumEvidence": "Delta/snapshot model, presence split, and gateway architecture.",
+      "followUpFocus": "Ask how a new user opens a board with 500,000 historical edits quickly."
+    },
+    {
+      "id": "compaction_revocation_handling",
+      "title": "Stale compaction and access revocation",
+      "weight": 35,
+      "stages": ["deep_dive"],
+      "anchors": {
+        "1": "Merges revoked user's offline batch or leaks current board snapshot.",
+        "2": "Mentions auth or snapshots vaguely without ordering ACL-before-merge or safe cursor resync.",
+        "3": "Checks live ACL first, rejects revoked batch safely (no leak, stops retries), explains snapshot+tail resync for authorized users, and names metrics.",
+        "4": "Covers active socket kick via ACL pub/sub, client-side stale-local-data handling, and safe tombstone grace windows."
+      },
+      "alternateApproaches": [
+        "Versioned ACL epoch pushed to room servers + DB verify on delta commit",
+        "Short-lived room write tokens revoked synchronously via cache invalidation"
+      ],
+      "commonOmissions": ["Stopping client reconnect loops after revocation", "Authorized stale cursor CRDT merge"],
+      "minimumEvidence": "Constraint response addressing BOTH compaction catch-up and revoked ACL.",
+      "followUpFocus": "Trace the exact order of checks when the 4-day-offline client sends its batch."
+    },
+    {
+      "id": "communication_tradeoffs",
+      "title": "Communication and trade-offs",
+      "weight": 15,
+      "stages": ["wrap_debrief"],
+      "anchors": {
+        "1": "No clear trade-off stated.",
+        "2": "Generic buzzwords.",
+        "3": "Names main trade-off, downside, and viable alternative.",
+        "4": "Explains tombstone GC limits when supporting long-offline collaborators."
+      },
+      "alternateApproaches": ["CRDT state size vs. OT central simplicity"],
+      "commonOmissions": ["Tombstone GC vs. ancient offline clients"],
+      "minimumEvidence": "Wrap-up trade-off, downside, and alternative.",
+      "followUpFocus": "Ask how long you'd retain deleted-element tombstones before forcing full reset."
+    }
+  ],
+  "nextPracticeSlugs": ["chat-messaging", "key-value-store"]
+}

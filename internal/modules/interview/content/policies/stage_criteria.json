@@ -1,0 +1,2030 @@
+{
+    "chat-messaging":  {
+                           "brief_clarify":  [
+                                                 {
+                                                     "id":  "chat_messaging_bc_1",
+                                                     "sortOrder":  1,
+                                                     "minLevel":  "junior",
+                                                     "text":  "Confirm DAU, messages/sec, and max group size",
+                                                     "rubricDimensionId":  "framing_priorities"
+                                                 },
+                                                 {
+                                                     "id":  "chat_messaging_bc_2",
+                                                     "sortOrder":  2,
+                                                     "minLevel":  "junior",
+                                                     "text":  "Clarify per-conversation ordering vs. global ordering",
+                                                     "rubricDimensionId":  "framing_priorities"
+                                                 },
+                                                 {
+                                                     "id":  "chat_messaging_bc_3",
+                                                     "sortOrder":  3,
+                                                     "minLevel":  "mid",
+                                                     "text":  "Confirm sent/delivered/read receipt semantics + privacy opt-out",
+                                                     "rubricDimensionId":  "framing_priorities"
+                                                 },
+                                                 {
+                                                     "id":  "chat_messaging_bc_4",
+                                                     "sortOrder":  4,
+                                                     "minLevel":  "senior",
+                                                     "text":  "Ask about multi-device sync and offline reconnect catch-up",
+                                                     "rubricDimensionId":  "framing_priorities"
+                                                 }
+                                             ],
+                           "interfaces_data":  [
+                                                   {
+                                                       "id":  "chat_messaging_id_1",
+                                                       "sortOrder":  1,
+                                                       "minLevel":  "junior",
+                                                       "text":  "Include `clientMessageId` for send idempotency across mobile retries",
+                                                       "rubricDimensionId":  "realtime_storage_receipts"
+                                                   },
+                                                   {
+                                                       "id":  "chat_messaging_id_2",
+                                                       "sortOrder":  2,
+                                                       "minLevel":  "mid",
+                                                       "text":  "Assign server monotonic `seq` per `conversationId`",
+                                                       "rubricDimensionId":  "realtime_storage_receipts"
+                                                   },
+                                                   {
+                                                       "id":  "chat_messaging_id_3",
+                                                       "sortOrder":  3,
+                                                       "minLevel":  "senior",
+                                                       "text":  "Store read receipts as per-`(conversationId, userId)` `lastReadSeq` watermarks (not per-message fan-out)",
+                                                       "rubricDimensionId":  "realtime_storage_receipts"
+                                                   }
+                                               ],
+                           "high_level_design":  [
+                                                     {
+                                                         "id":  "chat_messaging_hld_1",
+                                                         "sortOrder":  1,
+                                                         "minLevel":  "junior",
+                                                         "text":  "Terminate persistent WebSockets on horizontally scaled stateful gateways",
+                                                         "rubricDimensionId":  "realtime_storage_receipts"
+                                                     },
+                                                     {
+                                                         "id":  "chat_messaging_hld_2",
+                                                         "sortOrder":  2,
+                                                         "minLevel":  "junior",
+                                                         "text":  "Map `userId -\u003e deviceId -\u003e gatewayNode` in a fast session directory",
+                                                         "rubricDimensionId":  "realtime_storage_receipts"
+                                                     },
+                                                     {
+                                                         "id":  "chat_messaging_hld_3",
+                                                         "sortOrder":  3,
+                                                         "minLevel":  "mid",
+                                                         "text":  "Persist messages durably before routing and sending `sent` ack",
+                                                         "rubricDimensionId":  "realtime_storage_receipts"
+                                                     },
+                                                     {
+                                                         "id":  "chat_messaging_hld_4",
+                                                         "sortOrder":  4,
+                                                         "minLevel":  "senior",
+                                                         "text":  "Trigger mobile push notifications when recipient devices are offline",
+                                                         "rubricDimensionId":  "realtime_storage_receipts"
+                                                     }
+                                                 ],
+                           "deep_dive":  [
+                                             {
+                                                 "id":  "chat_messaging_dd_1",
+                                                 "sortOrder":  1,
+                                                 "minLevel":  "junior",
+                                                 "text":  "Prevent reconnect thundering herd (exponential backoff + jitter, connection admission rate limits)",
+                                                 "rubricDimensionId":  "reconnect_out_of_order_recovery"
+                                             },
+                                             {
+                                                 "id":  "chat_messaging_dd_2",
+                                                 "sortOrder":  2,
+                                                 "minLevel":  "junior",
+                                                 "text":  "Catch up via bounded paginated HTTP/WS `sync(afterSeq)` instead of replaying raw buffers blind",
+                                                 "rubricDimensionId":  "reconnect_out_of_order_recovery"
+                                             },
+                                             {
+                                                 "id":  "chat_messaging_dd_3",
+                                                 "sortOrder":  3,
+                                                 "minLevel":  "mid",
+                                                 "text":  "Ensure receipt watermarks update strictly via monotonic `MAX(current, incoming)` so out-of-order events never regress",
+                                                 "rubricDimensionId":  "reconnect_out_of_order_recovery"
+                                             },
+                                             {
+                                                 "id":  "chat_messaging_dd_4",
+                                                 "sortOrder":  4,
+                                                 "minLevel":  "senior",
+                                                 "text":  "Shed/throttle non-essential presence updates during storm; track reconnect queue depth \u0026 sync p99",
+                                                 "rubricDimensionId":  "reconnect_out_of_order_recovery"
+                                             }
+                                         ],
+                           "wrap_debrief":  [
+                                                {
+                                                    "id":  "chat_messaging_wd_1",
+                                                    "sortOrder":  1,
+                                                    "minLevel":  "junior",
+                                                    "text":  "State main scaling/consistency trade-off",
+                                                    "rubricDimensionId":  "communication_tradeoffs"
+                                                },
+                                                {
+                                                    "id":  "chat_messaging_wd_2",
+                                                    "sortOrder":  2,
+                                                    "minLevel":  "mid",
+                                                    "text":  "Name one concrete downside",
+                                                    "rubricDimensionId":  "communication_tradeoffs"
+                                                },
+                                                {
+                                                    "id":  "chat_messaging_wd_3",
+                                                    "sortOrder":  3,
+                                                    "minLevel":  "senior",
+                                                    "text":  "Name one viable alternative",
+                                                    "rubricDimensionId":  "communication_tradeoffs"
+                                                }
+                                            ]
+                       },
+    "collab-whiteboard":  {
+                              "brief_clarify":  [
+                                                    {
+                                                        "id":  "collab_whiteboard_bc_1",
+                                                        "sortOrder":  1,
+                                                        "minLevel":  "junior",
+                                                        "text":  "Confirm concurrent editors per board and total active boards",
+                                                        "rubricDimensionId":  "framing_priorities"
+                                                    },
+                                                    {
+                                                        "id":  "collab_whiteboard_bc_2",
+                                                        "sortOrder":  2,
+                                                        "minLevel":  "junior",
+                                                        "text":  "Clarify offline edit expectations (minutes vs. days)",
+                                                        "rubricDimensionId":  "framing_priorities"
+                                                    },
+                                                    {
+                                                        "id":  "collab_whiteboard_bc_3",
+                                                        "sortOrder":  3,
+                                                        "minLevel":  "mid",
+                                                        "text":  "Distinguish durable edits from ephemeral cursor/selection presence",
+                                                        "rubricDimensionId":  "framing_priorities"
+                                                    },
+                                                    {
+                                                        "id":  "collab_whiteboard_bc_4",
+                                                        "sortOrder":  4,
+                                                        "minLevel":  "senior",
+                                                        "text":  "Ask how access revocation behaves on cached/offline clients",
+                                                        "rubricDimensionId":  "framing_priorities"
+                                                    }
+                                                ],
+                              "interfaces_data":  [
+                                                      {
+                                                          "id":  "collab_whiteboard_id_1",
+                                                          "sortOrder":  1,
+                                                          "minLevel":  "junior",
+                                                          "text":  "Justify CRDT (offline-friendly, commutative) vs. OT (server-ordered)",
+                                                          "rubricDimensionId":  "convergence_compaction_architecture"
+                                                      },
+                                                      {
+                                                          "id":  "collab_whiteboard_id_2",
+                                                          "sortOrder":  2,
+                                                          "minLevel":  "mid",
+                                                          "text":  "Include `boardId`, `clientId`, monotonic `opId`/`clock`, and `baseSnapshotSeq`",
+                                                          "rubricDimensionId":  "convergence_compaction_architecture"
+                                                      },
+                                                      {
+                                                          "id":  "collab_whiteboard_id_3",
+                                                          "sortOrder":  3,
+                                                          "minLevel":  "senior",
+                                                          "text":  "Keep durable delta log compactable into immutable base snapshots",
+                                                          "rubricDimensionId":  "convergence_compaction_architecture"
+                                                      }
+                                                  ],
+                              "high_level_design":  [
+                                                        {
+                                                            "id":  "collab_whiteboard_hld_1",
+                                                            "sortOrder":  1,
+                                                            "minLevel":  "junior",
+                                                            "text":  "Route all live editors of one board to the same collab room owner (or shared pub/sub)",
+                                                            "rubricDimensionId":  "convergence_compaction_architecture"
+                                                        },
+                                                        {
+                                                            "id":  "collab_whiteboard_hld_2",
+                                                            "sortOrder":  2,
+                                                            "minLevel":  "junior",
+                                                            "text":  "Keep cursor/presence frames strictly in-memory / ephemeral pub/sub",
+                                                            "rubricDimensionId":  "convergence_compaction_architecture"
+                                                        },
+                                                        {
+                                                            "id":  "collab_whiteboard_hld_3",
+                                                            "sortOrder":  3,
+                                                            "minLevel":  "mid",
+                                                            "text":  "Persist deltas durably in batches and compact asynchronously into snapshots",
+                                                            "rubricDimensionId":  "convergence_compaction_architecture"
+                                                        },
+                                                        {
+                                                            "id":  "collab_whiteboard_hld_4",
+                                                            "sortOrder":  4,
+                                                            "minLevel":  "senior",
+                                                            "text":  "Authorize every join and write against current permissions",
+                                                            "rubricDimensionId":  "convergence_compaction_architecture"
+                                                        }
+                                                    ],
+                              "deep_dive":  [
+                                                {
+                                                    "id":  "collab_whiteboard_dd_1",
+                                                    "sortOrder":  1,
+                                                    "minLevel":  "junior",
+                                                    "text":  "Re-check authorization on reconnect AND on every incoming delta/snapshot request (never trust cached JWT alone)",
+                                                    "rubricDimensionId":  "compaction_revocation_handling"
+                                                },
+                                                {
+                                                    "id":  "collab_whiteboard_dd_2",
+                                                    "sortOrder":  2,
+                                                    "minLevel":  "junior",
+                                                    "text":  "Reject revoked user\u0027s queued offline deltas server-side; instruct client to stop syncing \u0026 offer safe local export/quarantine notice",
+                                                    "rubricDimensionId":  "compaction_revocation_handling"
+                                                },
+                                                {
+                                                    "id":  "collab_whiteboard_dd_3",
+                                                    "sortOrder":  3,
+                                                    "minLevel":  "mid",
+                                                    "text":  "For authorized users who missed compaction: return latest snapshot + tail deltas (full resync + local merge via CRDT, avoiding corrupt partial replay)",
+                                                    "rubricDimensionId":  "compaction_revocation_handling"
+                                                },
+                                                {
+                                                    "id":  "collab_whiteboard_dd_4",
+                                                    "sortOrder":  4,
+                                                    "minLevel":  "senior",
+                                                    "text":  "Name concrete metrics (rejected-revoked writes, snapshot lag, resync bytes/count)",
+                                                    "rubricDimensionId":  "compaction_revocation_handling"
+                                                }
+                                            ],
+                              "wrap_debrief":  [
+                                                   {
+                                                       "id":  "collab_whiteboard_wd_1",
+                                                       "sortOrder":  1,
+                                                       "minLevel":  "junior",
+                                                       "text":  "Compare CRDT vs. OT honestly",
+                                                       "rubricDimensionId":  "communication_tradeoffs"
+                                                   },
+                                                   {
+                                                       "id":  "collab_whiteboard_wd_2",
+                                                       "sortOrder":  2,
+                                                       "minLevel":  "mid",
+                                                       "text":  "Name one concrete downside (CRDT tombstone/state bloat or room stickiness)",
+                                                       "rubricDimensionId":  "communication_tradeoffs"
+                                                   },
+                                                   {
+                                                       "id":  "collab_whiteboard_wd_3",
+                                                       "sortOrder":  3,
+                                                       "minLevel":  "senior",
+                                                       "text":  "Describe one viable alternative",
+                                                       "rubricDimensionId":  "communication_tradeoffs"
+                                                   }
+                                               ]
+                          },
+    "flash-sale-holds":  {
+                             "brief_clarify":  [
+                                                   {
+                                                       "id":  "flash_sale_holds_bc_1",
+                                                       "sortOrder":  1,
+                                                       "minLevel":  "junior",
+                                                       "text":  "Confirm strict zero-oversell invariant",
+                                                       "rubricDimensionId":  "framing_priorities"
+                                                   },
+                                                   {
+                                                       "id":  "flash_sale_holds_bc_2",
+                                                       "sortOrder":  2,
+                                                       "minLevel":  "junior",
+                                                       "text":  "Confirm hold duration (e.g., 5 min) and payment provider flow",
+                                                       "rubricDimensionId":  "framing_priorities"
+                                                   },
+                                                   {
+                                                       "id":  "flash_sale_holds_bc_3",
+                                                       "sortOrder":  3,
+                                                       "minLevel":  "mid",
+                                                       "text":  "Confirm read browsing load vs. hot-item hold attempts",
+                                                       "rubricDimensionId":  "framing_priorities"
+                                                   },
+                                                   {
+                                                       "id":  "flash_sale_holds_bc_4",
+                                                       "sortOrder":  4,
+                                                       "minLevel":  "senior",
+                                                       "text":  "Clarify numbered seats vs. fungible SKU counts",
+                                                       "rubricDimensionId":  "framing_priorities"
+                                                   }
+                                               ],
+                             "interfaces_data":  [
+                                                     {
+                                                         "id":  "flash_sale_holds_id_1",
+                                                         "sortOrder":  1,
+                                                         "minLevel":  "junior",
+                                                         "text":  "Require idempotencyKey on hold and checkout mutations",
+                                                         "rubricDimensionId":  "concurrency_data_model"
+                                                     },
+                                                     {
+                                                         "id":  "flash_sale_holds_id_2",
+                                                         "sortOrder":  2,
+                                                         "minLevel":  "mid",
+                                                         "text":  "Model explicit state transitions (AVAILABLE -\u003e HELD -\u003e SOLD)",
+                                                         "rubricDimensionId":  "concurrency_data_model"
+                                                     },
+                                                     {
+                                                         "id":  "flash_sale_holds_id_3",
+                                                         "sortOrder":  3,
+                                                         "minLevel":  "senior",
+                                                         "text":  "Include holdId, version/fence token, and expiresAt",
+                                                         "rubricDimensionId":  "concurrency_data_model"
+                                                     }
+                                                 ],
+                             "high_level_design":  [
+                                                       {
+                                                           "id":  "flash_sale_holds_hld_1",
+                                                           "sortOrder":  1,
+                                                           "minLevel":  "junior",
+                                                           "text":  "Separate high-read availability browsing from transactional hold writes",
+                                                           "rubricDimensionId":  "concurrency_data_model"
+                                                       },
+                                                       {
+                                                           "id":  "flash_sale_holds_hld_2",
+                                                           "sortOrder":  2,
+                                                           "minLevel":  "junior",
+                                                           "text":  "Show single source of truth DB enforcing zero-oversell",
+                                                           "rubricDimensionId":  "concurrency_data_model"
+                                                       },
+                                                       {
+                                                           "id":  "flash_sale_holds_hld_3",
+                                                           "sortOrder":  3,
+                                                           "minLevel":  "mid",
+                                                           "text":  "Include automatic expiry sweeper / lease check",
+                                                           "rubricDimensionId":  "concurrency_data_model"
+                                                       },
+                                                       {
+                                                           "id":  "flash_sale_holds_hld_4",
+                                                           "sortOrder":  4,
+                                                           "minLevel":  "senior",
+                                                           "text":  "Show async payment webhook finalizing order",
+                                                           "rubricDimensionId":  "concurrency_data_model"
+                                                       }
+                                                   ],
+                             "deep_dive":  [
+                                               {
+                                                   "id":  "flash_sale_holds_dd_1",
+                                                   "sortOrder":  1,
+                                                   "minLevel":  "junior",
+                                                   "text":  "Enforce hold-ID + status fence on payment finalization (compare-and-swap)",
+                                                   "rubricDimensionId":  "late_callback_recovery"
+                                               },
+                                               {
+                                                   "id":  "flash_sale_holds_dd_2",
+                                                   "sortOrder":  2,
+                                                   "minLevel":  "junior",
+                                                   "text":  "Add a short checkout grace window OR deterministic auto-refund + compensation state",
+                                                   "rubricDimensionId":  "late_callback_recovery"
+                                               },
+                                               {
+                                                   "id":  "flash_sale_holds_dd_3",
+                                                   "sortOrder":  3,
+                                                   "minLevel":  "mid",
+                                                   "text":  "Make payment callback \u0026 refund triggers strictly idempotent via paymentId",
+                                                   "rubricDimensionId":  "late_callback_recovery"
+                                               },
+                                               {
+                                                   "id":  "flash_sale_holds_dd_4",
+                                                   "sortOrder":  4,
+                                                   "minLevel":  "senior",
+                                                   "text":  "Name reconciliation \u0026 oversell-detection alerts",
+                                                   "rubricDimensionId":  "late_callback_recovery"
+                                               }
+                                           ],
+                             "wrap_debrief":  [
+                                                  {
+                                                      "id":  "flash_sale_holds_wd_1",
+                                                      "sortOrder":  1,
+                                                      "minLevel":  "junior",
+                                                      "text":  "Compare strict DB atomicity vs. Redis-assisted holds",
+                                                      "rubricDimensionId":  "communication_tradeoffs"
+                                                  },
+                                                  {
+                                                      "id":  "flash_sale_holds_wd_2",
+                                                      "sortOrder":  2,
+                                                      "minLevel":  "mid",
+                                                      "text":  "Name one downside (DB lock contention vs. dual-store sync risk)",
+                                                      "rubricDimensionId":  "communication_tradeoffs"
+                                                  },
+                                                  {
+                                                      "id":  "flash_sale_holds_wd_3",
+                                                      "sortOrder":  3,
+                                                      "minLevel":  "senior",
+                                                      "text":  "Name one viable alternative",
+                                                      "rubricDimensionId":  "communication_tradeoffs"
+                                                  }
+                                              ]
+                         },
+    "job-scheduler":  {
+                          "brief_clarify":  [
+                                                {
+                                                    "id":  "job_scheduler_bc_1",
+                                                    "sortOrder":  1,
+                                                    "minLevel":  "junior",
+                                                    "text":  "Confirm total schedules, runs/sec, and typical duration",
+                                                    "rubricDimensionId":  "framing_priorities"
+                                                },
+                                                {
+                                                    "id":  "job_scheduler_bc_2",
+                                                    "sortOrder":  2,
+                                                    "minLevel":  "junior",
+                                                    "text":  "Clarify at-least-once execution vs. externally visible duplicate reports",
+                                                    "rubricDimensionId":  "framing_priorities"
+                                                },
+                                                {
+                                                    "id":  "job_scheduler_bc_3",
+                                                    "sortOrder":  3,
+                                                    "minLevel":  "mid",
+                                                    "text":  "Ask about overlap rules when previous run is still executing",
+                                                    "rubricDimensionId":  "framing_priorities"
+                                                },
+                                                {
+                                                    "id":  "job_scheduler_bc_4",
+                                                    "sortOrder":  4,
+                                                    "minLevel":  "senior",
+                                                    "text":  "Ask about fairness across small vs. heavy enterprise tenants",
+                                                    "rubricDimensionId":  "framing_priorities"
+                                                }
+                                            ],
+                          "interfaces_data":  [
+                                                  {
+                                                      "id":  "job_scheduler_id_1",
+                                                      "sortOrder":  1,
+                                                      "minLevel":  "junior",
+                                                      "text":  "Unique constraint `(scheduleId, scheduledFor)` prevents duplicate run creation",
+                                                      "rubricDimensionId":  "scheduler_leasing_model"
+                                                  },
+                                                  {
+                                                      "id":  "job_scheduler_id_2",
+                                                      "sortOrder":  2,
+                                                      "minLevel":  "mid",
+                                                      "text":  "Separate Schedule definition from immutable RunOccurrence",
+                                                      "rubricDimensionId":  "scheduler_leasing_model"
+                                                  },
+                                                  {
+                                                      "id":  "job_scheduler_id_3",
+                                                      "sortOrder":  3,
+                                                      "minLevel":  "senior",
+                                                      "text":  "Include `leaseOwner`, `leaseExpiresAt`, and monotonic `attemptNumber` / fencing token",
+                                                      "rubricDimensionId":  "scheduler_leasing_model"
+                                                  }
+                                              ],
+                          "high_level_design":  [
+                                                    {
+                                                        "id":  "job_scheduler_hld_1",
+                                                        "sortOrder":  1,
+                                                        "minLevel":  "junior",
+                                                        "text":  "Avoid single-point-of-failure cron scanner (partitioned claim or leader lease)",
+                                                        "rubricDimensionId":  "scheduler_leasing_model"
+                                                    },
+                                                    {
+                                                        "id":  "job_scheduler_hld_2",
+                                                        "sortOrder":  2,
+                                                        "minLevel":  "mid",
+                                                        "text":  "Use transactional claim + heartbeat lease renewal on workers",
+                                                        "rubricDimensionId":  "scheduler_leasing_model"
+                                                    },
+                                                    {
+                                                        "id":  "job_scheduler_hld_3",
+                                                        "sortOrder":  3,
+                                                        "minLevel":  "senior",
+                                                        "text":  "Enforce per-tenant concurrency fairness so big exports don\u0027t starve tiny ones",
+                                                        "rubricDimensionId":  "scheduler_leasing_model"
+                                                    }
+                                                ],
+                          "deep_dive":  [
+                                            {
+                                                "id":  "job_scheduler_dd_1",
+                                                "sortOrder":  1,
+                                                "minLevel":  "junior",
+                                                "text":  "Write artifacts to immutable fenced/temp keys and commit pointer with compare-and-swap on `fenceToken`",
+                                                "rubricDimensionId":  "zombie_worker_safety"
+                                            },
+                                            {
+                                                "id":  "job_scheduler_dd_2",
+                                                "sortOrder":  2,
+                                                "minLevel":  "junior",
+                                                "text":  "Check for an already-committed artifact before re-executing (idempotent output key)",
+                                                "rubricDimensionId":  "zombie_worker_safety"
+                                            },
+                                            {
+                                                "id":  "job_scheduler_dd_3",
+                                                "sortOrder":  3,
+                                                "minLevel":  "mid",
+                                                "text":  "Reject late completion writes from expired zombie worker via `WHERE lease_owner=$1 AND fence_token=$2`",
+                                                "rubricDimensionId":  "zombie_worker_safety"
+                                            },
+                                            {
+                                                "id":  "job_scheduler_dd_4",
+                                                "sortOrder":  4,
+                                                "minLevel":  "senior",
+                                                "text":  "Name concrete metrics (lease-expiry %, duplicate-suppressed count, schedule lag)",
+                                                "rubricDimensionId":  "zombie_worker_safety"
+                                            }
+                                        ],
+                          "wrap_debrief":  [
+                                               {
+                                                   "id":  "job_scheduler_wd_1",
+                                                   "sortOrder":  1,
+                                                   "minLevel":  "junior",
+                                                   "text":  "State main reliability vs. complexity trade-off",
+                                                   "rubricDimensionId":  "communication_tradeoffs"
+                                               },
+                                               {
+                                                   "id":  "job_scheduler_wd_2",
+                                                   "sortOrder":  2,
+                                                   "minLevel":  "mid",
+                                                   "text":  "Name one concrete downside",
+                                                   "rubricDimensionId":  "communication_tradeoffs"
+                                               },
+                                               {
+                                                   "id":  "job_scheduler_wd_3",
+                                                   "sortOrder":  3,
+                                                   "minLevel":  "senior",
+                                                   "text":  "Mention one viable alternative",
+                                                   "rubricDimensionId":  "communication_tradeoffs"
+                                               }
+                                           ]
+                      },
+    "key-value-store":  {
+                            "brief_clarify":  [
+                                                  {
+                                                      "id":  "key_value_store_bc_1",
+                                                      "sortOrder":  1,
+                                                      "minLevel":  "junior",
+                                                      "text":  "Confirm total data size, key count, and read/write QPS",
+                                                      "rubricDimensionId":  "framing_priorities"
+                                                  },
+                                                  {
+                                                      "id":  "key_value_store_bc_2",
+                                                      "sortOrder":  2,
+                                                      "minLevel":  "junior",
+                                                      "text":  "Clarify CAP preference (high availability vs. linearizability)",
+                                                      "rubricDimensionId":  "framing_priorities"
+                                                  },
+                                                  {
+                                                      "id":  "key_value_store_bc_3",
+                                                      "sortOrder":  3,
+                                                      "minLevel":  "mid",
+                                                      "text":  "Confirm replication factor / failure domain tolerance",
+                                                      "rubricDimensionId":  "framing_priorities"
+                                                  },
+                                                  {
+                                                      "id":  "key_value_store_bc_4",
+                                                      "sortOrder":  4,
+                                                      "minLevel":  "senior",
+                                                      "text":  "Ask if range scans or multi-key transactions are needed",
+                                                      "rubricDimensionId":  "framing_priorities"
+                                                  }
+                                              ],
+                            "interfaces_data":  [
+                                                    {
+                                                        "id":  "key_value_store_id_1",
+                                                        "sortOrder":  1,
+                                                        "minLevel":  "junior",
+                                                        "text":  "Include context/version token on PUT/GET for conflict detection",
+                                                        "rubricDimensionId":  "partition_storage_engine"
+                                                    },
+                                                    {
+                                                        "id":  "key_value_store_id_2",
+                                                        "sortOrder":  2,
+                                                        "minLevel":  "mid",
+                                                        "text":  "Explain durable local write path (WAL + memtable + SSTables or B-tree)",
+                                                        "rubricDimensionId":  "partition_storage_engine"
+                                                    },
+                                                    {
+                                                        "id":  "key_value_store_id_3",
+                                                        "sortOrder":  3,
+                                                        "minLevel":  "senior",
+                                                        "text":  "Specify tombstones for DELETE propagation",
+                                                        "rubricDimensionId":  "partition_storage_engine"
+                                                    }
+                                                ],
+                            "high_level_design":  [
+                                                      {
+                                                          "id":  "key_value_store_hld_1",
+                                                          "sortOrder":  1,
+                                                          "minLevel":  "junior",
+                                                          "text":  "Show consistent hashing with virtual nodes for even load balance",
+                                                          "rubricDimensionId":  "partition_storage_engine"
+                                                      },
+                                                      {
+                                                          "id":  "key_value_store_hld_2",
+                                                          "sortOrder":  2,
+                                                          "minLevel":  "junior",
+                                                          "text":  "Replicate to distinct racks/AZs walking clockwise on the ring",
+                                                          "rubricDimensionId":  "partition_storage_engine"
+                                                      },
+                                                      {
+                                                          "id":  "key_value_store_hld_3",
+                                                          "sortOrder":  3,
+                                                          "minLevel":  "mid",
+                                                          "text":  "Show coordinator issuing parallel W/R quorum calls",
+                                                          "rubricDimensionId":  "partition_storage_engine"
+                                                      },
+                                                      {
+                                                          "id":  "key_value_store_hld_4",
+                                                          "sortOrder":  4,
+                                                          "minLevel":  "senior",
+                                                          "text":  "Show cluster membership \u0026 failure detection (gossip)",
+                                                          "rubricDimensionId":  "partition_storage_engine"
+                                                      }
+                                                  ],
+                            "deep_dive":  [
+                                              {
+                                                  "id":  "key_value_store_dd_1",
+                                                  "sortOrder":  1,
+                                                  "minLevel":  "junior",
+                                                  "text":  "Use sloppy quorum / hinted handoff to keep writes available during outage",
+                                                  "rubricDimensionId":  "failover_recovery"
+                                              },
+                                              {
+                                                  "id":  "key_value_store_dd_2",
+                                                  "sortOrder":  2,
+                                                  "minLevel":  "junior",
+                                                  "text":  "Explain read repair for hot keys and Merkle-tree anti-entropy for cold keys",
+                                                  "rubricDimensionId":  "failover_recovery"
+                                              },
+                                              {
+                                                  "id":  "key_value_store_dd_3",
+                                                  "sortOrder":  3,
+                                                  "minLevel":  "mid",
+                                                  "text":  "Explain how hinted handoff backlog drains safely without swamping the restarted node",
+                                                  "rubricDimensionId":  "failover_recovery"
+                                              },
+                                              {
+                                                  "id":  "key_value_store_dd_4",
+                                                  "sortOrder":  4,
+                                                  "minLevel":  "senior",
+                                                  "text":  "Name concrete replication/divergence metrics",
+                                                  "rubricDimensionId":  "failover_recovery"
+                                              }
+                                          ],
+                            "wrap_debrief":  [
+                                                 {
+                                                     "id":  "key_value_store_wd_1",
+                                                     "sortOrder":  1,
+                                                     "minLevel":  "junior",
+                                                     "text":  "State CAP/consistency vs. availability trade-off clearly",
+                                                     "rubricDimensionId":  "communication_tradeoffs"
+                                                 },
+                                                 {
+                                                     "id":  "key_value_store_wd_2",
+                                                     "sortOrder":  2,
+                                                     "minLevel":  "mid",
+                                                     "text":  "Name one downside (e.g., sibling conflicts or LWW silent loss)",
+                                                     "rubricDimensionId":  "communication_tradeoffs"
+                                                 },
+                                                 {
+                                                     "id":  "key_value_store_wd_3",
+                                                     "sortOrder":  3,
+                                                     "minLevel":  "senior",
+                                                     "text":  "Compare against a Raft/Paxos replicated alternative",
+                                                     "rubricDimensionId":  "communication_tradeoffs"
+                                                 }
+                                             ]
+                        },
+    "media-thumbnails":  {
+                             "brief_clarify":  [
+                                                   {
+                                                       "id":  "media_thumbnails_bc_1",
+                                                       "sortOrder":  1,
+                                                       "minLevel":  "junior",
+                                                       "text":  "Confirm uploads/sec, max file size, and daily storage growth",
+                                                       "rubricDimensionId":  "framing_priorities"
+                                                   },
+                                                   {
+                                                       "id":  "media_thumbnails_bc_2",
+                                                       "sortOrder":  2,
+                                                       "minLevel":  "junior",
+                                                       "text":  "Confirm how many derivative sizes/formats are needed",
+                                                       "rubricDimensionId":  "framing_priorities"
+                                                   },
+                                                   {
+                                                       "id":  "media_thumbnails_bc_3",
+                                                       "sortOrder":  3,
+                                                       "minLevel":  "mid",
+                                                       "text":  "Ask how quickly thumbnails should be ready after upload",
+                                                       "rubricDimensionId":  "framing_priorities"
+                                                   },
+                                                   {
+                                                       "id":  "media_thumbnails_bc_4",
+                                                       "sortOrder":  4,
+                                                       "minLevel":  "senior",
+                                                       "text":  "Clarify whether content moderation or EXIF stripping matters",
+                                                       "rubricDimensionId":  "framing_priorities"
+                                                   }
+                                               ],
+                             "interfaces_data":  [
+                                                     {
+                                                         "id":  "media_thumbnails_id_1",
+                                                         "sortOrder":  1,
+                                                         "minLevel":  "junior",
+                                                         "text":  "Use short-lived authorized upload URLs scoped to owner + content type + max bytes",
+                                                         "rubricDimensionId":  "upload_storage_pipeline"
+                                                     },
+                                                     {
+                                                         "id":  "media_thumbnails_id_2",
+                                                         "sortOrder":  2,
+                                                         "minLevel":  "junior",
+                                                         "text":  "Model immutable assetId and explicit state machine",
+                                                         "rubricDimensionId":  "upload_storage_pipeline"
+                                                     },
+                                                     {
+                                                         "id":  "media_thumbnails_id_3",
+                                                         "sortOrder":  3,
+                                                         "minLevel":  "mid",
+                                                         "text":  "Store object keys separately from CDN URL prefix",
+                                                         "rubricDimensionId":  "upload_storage_pipeline"
+                                                     },
+                                                     {
+                                                         "id":  "media_thumbnails_id_4",
+                                                         "sortOrder":  4,
+                                                         "minLevel":  "senior",
+                                                         "text":  "Ensure job idempotency keyed by (assetId, variantSpecVersion)",
+                                                         "rubricDimensionId":  "upload_storage_pipeline"
+                                                     }
+                                                 ],
+                             "high_level_design":  [
+                                                       {
+                                                           "id":  "media_thumbnails_hld_1",
+                                                           "sortOrder":  1,
+                                                           "minLevel":  "junior",
+                                                           "text":  "Client uploads binary directly to object storage (never proxied through API)",
+                                                           "rubricDimensionId":  "upload_storage_pipeline"
+                                                       },
+                                                       {
+                                                           "id":  "media_thumbnails_hld_2",
+                                                           "sortOrder":  2,
+                                                           "minLevel":  "junior",
+                                                           "text":  "Storage event / confirm step enqueues processing job durably",
+                                                           "rubricDimensionId":  "upload_storage_pipeline"
+                                                       },
+                                                       {
+                                                           "id":  "media_thumbnails_hld_3",
+                                                           "sortOrder":  3,
+                                                           "minLevel":  "mid",
+                                                           "text":  "Stateless image workers write variants and update asset status",
+                                                           "rubricDimensionId":  "upload_storage_pipeline"
+                                                       },
+                                                       {
+                                                           "id":  "media_thumbnails_hld_4",
+                                                           "sortOrder":  4,
+                                                           "minLevel":  "senior",
+                                                           "text":  "Buyers fetch immutable thumbnails straight from CDN",
+                                                           "rubricDimensionId":  "upload_storage_pipeline"
+                                                       }
+                                                   ],
+                             "deep_dive":  [
+                                               {
+                                                   "id":  "media_thumbnails_dd_1",
+                                                   "sortOrder":  1,
+                                                   "minLevel":  "junior",
+                                                   "text":  "Keep upload API/presign completely isolated from saturated workers",
+                                                   "rubricDimensionId":  "surge_isolation_safety"
+                                               },
+                                               {
+                                                   "id":  "media_thumbnails_dd_2",
+                                                   "sortOrder":  2,
+                                                   "minLevel":  "junior",
+                                                   "text":  "Prioritize critical small/listing thumbnails ahead of large/archive variants",
+                                                   "rubricDimensionId":  "surge_isolation_safety"
+                                               },
+                                               {
+                                                   "id":  "media_thumbnails_dd_3",
+                                                   "sortOrder":  3,
+                                                   "minLevel":  "mid",
+                                                   "text":  "Limit worker memory/CPU per image (stream/pixel cap, poison-pill DLQ)",
+                                                   "rubricDimensionId":  "surge_isolation_safety"
+                                               },
+                                               {
+                                                   "id":  "media_thumbnails_dd_4",
+                                                   "sortOrder":  4,
+                                                   "minLevel":  "senior",
+                                                   "text":  "Show UI/CDN fallback (placeholder or safe on-demand resize) while backlog drains",
+                                                   "rubricDimensionId":  "surge_isolation_safety"
+                                               }
+                                           ],
+                             "wrap_debrief":  [
+                                                  {
+                                                      "id":  "media_thumbnails_wd_1",
+                                                      "sortOrder":  1,
+                                                      "minLevel":  "junior",
+                                                      "text":  "State main architectural trade-off",
+                                                      "rubricDimensionId":  "communication_tradeoffs"
+                                                  },
+                                                  {
+                                                      "id":  "media_thumbnails_wd_2",
+                                                      "sortOrder":  2,
+                                                      "minLevel":  "mid",
+                                                      "text":  "Name one concrete downside (storage cost vs. first-hit latency)",
+                                                      "rubricDimensionId":  "communication_tradeoffs"
+                                                  },
+                                                  {
+                                                      "id":  "media_thumbnails_wd_3",
+                                                      "sortOrder":  3,
+                                                      "minLevel":  "senior",
+                                                      "text":  "Describe one viable alternative",
+                                                      "rubricDimensionId":  "communication_tradeoffs"
+                                                  }
+                                              ]
+                         },
+    "metrics-alerting":  {
+                             "brief_clarify":  [
+                                                   {
+                                                       "id":  "metrics_alerting_bc_1",
+                                                       "sortOrder":  1,
+                                                       "minLevel":  "junior",
+                                                       "text":  "Confirm data points/sec and active unique time-series cardinality",
+                                                       "rubricDimensionId":  "framing_priorities"
+                                                   },
+                                                   {
+                                                       "id":  "metrics_alerting_bc_2",
+                                                       "sortOrder":  2,
+                                                       "minLevel":  "junior",
+                                                       "text":  "Clarify raw vs. downsampled retention (e.g., 7d raw, 1y rollups)",
+                                                       "rubricDimensionId":  "framing_priorities"
+                                                   },
+                                                   {
+                                                       "id":  "metrics_alerting_bc_3",
+                                                       "sortOrder":  3,
+                                                       "minLevel":  "mid",
+                                                       "text":  "Confirm alert evaluation latency target (\u003c 1 min)",
+                                                       "rubricDimensionId":  "framing_priorities"
+                                                   },
+                                                   {
+                                                       "id":  "metrics_alerting_bc_4",
+                                                       "sortOrder":  4,
+                                                       "minLevel":  "senior",
+                                                       "text":  "Ask how late-arriving / out-of-order events should be handled",
+                                                       "rubricDimensionId":  "framing_priorities"
+                                                   }
+                                               ],
+                             "interfaces_data":  [
+                                                     {
+                                                         "id":  "metrics_alerting_id_1",
+                                                         "sortOrder":  1,
+                                                         "minLevel":  "junior",
+                                                         "text":  "Batch/compress ingest payloads (gzip/protobuf) with tenant quotas",
+                                                         "rubricDimensionId":  "tsdb_alert_pipeline"
+                                                     },
+                                                     {
+                                                         "id":  "metrics_alerting_id_2",
+                                                         "sortOrder":  2,
+                                                         "minLevel":  "mid",
+                                                         "text":  "Separate immutable series metadata index `(metric + sorted labels -\u003e seriesId)` from `(seriesId, ts, value)` blocks",
+                                                         "rubricDimensionId":  "tsdb_alert_pipeline"
+                                                     },
+                                                     {
+                                                         "id":  "metrics_alerting_id_3",
+                                                         "sortOrder":  3,
+                                                         "minLevel":  "senior",
+                                                         "text":  "Enforce per-tenant cardinality limits to block runaway tags",
+                                                         "rubricDimensionId":  "tsdb_alert_pipeline"
+                                                     }
+                                                 ],
+                             "high_level_design":  [
+                                                       {
+                                                           "id":  "metrics_alerting_hld_1",
+                                                           "sortOrder":  1,
+                                                           "minLevel":  "junior",
+                                                           "text":  "Buffer bursts behind a durable partitioned log (keyed by tenant/series)",
+                                                           "rubricDimensionId":  "tsdb_alert_pipeline"
+                                                       },
+                                                       {
+                                                           "id":  "metrics_alerting_hld_2",
+                                                           "sortOrder":  2,
+                                                           "minLevel":  "mid",
+                                                           "text":  "Separate hot recent-data path (dashboards/alerts) from cold rolled-up history",
+                                                           "rubricDimensionId":  "tsdb_alert_pipeline"
+                                                       },
+                                                       {
+                                                           "id":  "metrics_alerting_hld_3",
+                                                           "sortOrder":  3,
+                                                           "minLevel":  "senior",
+                                                           "text":  "Route alert firing through deduplication/grouping \u0026 cooldown suppression",
+                                                           "rubricDimensionId":  "tsdb_alert_pipeline"
+                                                       }
+                                                   ],
+                             "deep_dive":  [
+                                               {
+                                                   "id":  "metrics_alerting_dd_1",
+                                                   "sortOrder":  1,
+                                                   "minLevel":  "junior",
+                                                   "text":  "Separate real-time lane from backfill/replay lane so live dashboards \u0026 alerts stay fast",
+                                                   "rubricDimensionId":  "late_replay_handling"
+                                               },
+                                               {
+                                                   "id":  "metrics_alerting_dd_2",
+                                                   "sortOrder":  2,
+                                                   "minLevel":  "junior",
+                                                   "text":  "Use event-time vs. ingestion-time watermarks; allow bounded late recomputation of historical rollups",
+                                                   "rubricDimensionId":  "late_replay_handling"
+                                               },
+                                               {
+                                                   "id":  "metrics_alerting_dd_3",
+                                                   "sortOrder":  3,
+                                                   "minLevel":  "mid",
+                                                   "text":  "Deduplicate replayed batches (batchId / eventId) so counters aren\u0027t double-counted",
+                                                   "rubricDimensionId":  "late_replay_handling"
+                                               },
+                                               {
+                                                   "id":  "metrics_alerting_dd_4",
+                                                   "sortOrder":  4,
+                                                   "minLevel":  "senior",
+                                                   "text":  "Suppress stale paging alerts for hour-old events (record incident history without waking on-call!)",
+                                                   "rubricDimensionId":  "late_replay_handling"
+                                               }
+                                           ],
+                             "wrap_debrief":  [
+                                                  {
+                                                      "id":  "metrics_alerting_wd_1",
+                                                      "sortOrder":  1,
+                                                      "minLevel":  "junior",
+                                                      "text":  "Compare exact vs. approximate (e.g., HyperLogLog/DDSketch) or push vs. pull",
+                                                      "rubricDimensionId":  "communication_tradeoffs"
+                                                  },
+                                                  {
+                                                      "id":  "metrics_alerting_wd_2",
+                                                      "sortOrder":  2,
+                                                      "minLevel":  "mid",
+                                                      "text":  "Name one concrete downside",
+                                                      "rubricDimensionId":  "communication_tradeoffs"
+                                                  },
+                                                  {
+                                                      "id":  "metrics_alerting_wd_3",
+                                                      "sortOrder":  3,
+                                                      "minLevel":  "senior",
+                                                      "text":  "Describe one viable alternative",
+                                                      "rubricDimensionId":  "communication_tradeoffs"
+                                                  }
+                                              ]
+                         },
+    "notification-service":  {
+                                 "brief_clarify":  [
+                                                       {
+                                                           "id":  "notification_service_bc_1",
+                                                           "sortOrder":  1,
+                                                           "minLevel":  "junior",
+                                                           "text":  "Confirm daily reminder volume and top-of-hour burst peaks",
+                                                           "rubricDimensionId":  "framing_priorities"
+                                                       },
+                                                       {
+                                                           "id":  "notification_service_bc_2",
+                                                           "sortOrder":  2,
+                                                           "minLevel":  "junior",
+                                                           "text":  "Confirm supported channels (SMS, email, push) and fallback rules",
+                                                           "rubricDimensionId":  "framing_priorities"
+                                                       },
+                                                       {
+                                                           "id":  "notification_service_bc_3",
+                                                           "sortOrder":  3,
+                                                           "minLevel":  "mid",
+                                                           "text":  "Clarify quiet-hour rules and reschedule/cancellation freshness",
+                                                           "rubricDimensionId":  "framing_priorities"
+                                                       },
+                                                       {
+                                                           "id":  "notification_service_bc_4",
+                                                           "sortOrder":  4,
+                                                           "minLevel":  "senior",
+                                                           "text":  "Confirm acceptable delivery skew (e.g., ±1–2 min)",
+                                                           "rubricDimensionId":  "framing_priorities"
+                                                       }
+                                                   ],
+                                 "interfaces_data":  [
+                                                         {
+                                                             "id":  "notification_service_id_1",
+                                                             "sortOrder":  1,
+                                                             "minLevel":  "junior",
+                                                             "text":  "Include deterministic dedupe key (appointmentId + reminderType + revision)",
+                                                             "rubricDimensionId":  "scheduler_channel_isolation"
+                                                         },
+                                                         {
+                                                             "id":  "notification_service_id_2",
+                                                             "sortOrder":  2,
+                                                             "minLevel":  "mid",
+                                                             "text":  "Store appointment version/status so rescheduled reminders don\u0027t send stale times",
+                                                             "rubricDimensionId":  "scheduler_channel_isolation"
+                                                         },
+                                                         {
+                                                             "id":  "notification_service_id_3",
+                                                             "sortOrder":  3,
+                                                             "minLevel":  "senior",
+                                                             "text":  "Model per-user channel preferences + timezone-aware quiet hours",
+                                                             "rubricDimensionId":  "scheduler_channel_isolation"
+                                                         }
+                                                     ],
+                                 "high_level_design":  [
+                                                           {
+                                                               "id":  "notification_service_hld_1",
+                                                               "sortOrder":  1,
+                                                               "minLevel":  "junior",
+                                                               "text":  "Isolate per-channel queues (SMS, email, push) so one slow vendor can\u0027t block others",
+                                                               "rubricDimensionId":  "scheduler_channel_isolation"
+                                                           },
+                                                           {
+                                                               "id":  "notification_service_hld_2",
+                                                               "sortOrder":  2,
+                                                               "minLevel":  "mid",
+                                                               "text":  "Re-check appointment status \u0026 preferences just before calling external provider",
+                                                               "rubricDimensionId":  "scheduler_channel_isolation"
+                                                           },
+                                                           {
+                                                               "id":  "notification_service_hld_3",
+                                                               "sortOrder":  3,
+                                                               "minLevel":  "senior",
+                                                               "text":  "Persist delivery log \u0026 provider message IDs",
+                                                               "rubricDimensionId":  "scheduler_channel_isolation"
+                                                           }
+                                                       ],
+                                 "deep_dive":  [
+                                                   {
+                                                       "id":  "notification_service_dd_1",
+                                                       "sortOrder":  1,
+                                                       "minLevel":  "junior",
+                                                       "text":  "Prioritize imminent 1-hour reminders ahead of 24-hour reminders",
+                                                       "rubricDimensionId":  "outage_drain_recovery"
+                                                   },
+                                                   {
+                                                       "id":  "notification_service_dd_2",
+                                                       "sortOrder":  2,
+                                                       "minLevel":  "junior",
+                                                       "text":  "Drop/suppress expired reminders (appointment already started or canceled)",
+                                                       "rubricDimensionId":  "outage_drain_recovery"
+                                                   },
+                                                   {
+                                                       "id":  "notification_service_dd_3",
+                                                       "sortOrder":  3,
+                                                       "minLevel":  "mid",
+                                                       "text":  "Pace drain with provider rate limits + secondary failover vendor",
+                                                       "rubricDimensionId":  "outage_drain_recovery"
+                                                   },
+                                                   {
+                                                       "id":  "notification_service_dd_4",
+                                                       "sortOrder":  4,
+                                                       "minLevel":  "senior",
+                                                       "text":  "Name concrete metrics (provider error %, reminder lag, suppressed/expired count)",
+                                                       "rubricDimensionId":  "outage_drain_recovery"
+                                                   }
+                                               ],
+                                 "wrap_debrief":  [
+                                                      {
+                                                          "id":  "notification_service_wd_1",
+                                                          "sortOrder":  1,
+                                                          "minLevel":  "junior",
+                                                          "text":  "State main trade-off clearly",
+                                                          "rubricDimensionId":  "communication_tradeoffs"
+                                                      },
+                                                      {
+                                                          "id":  "notification_service_wd_2",
+                                                          "sortOrder":  2,
+                                                          "minLevel":  "mid",
+                                                          "text":  "Name one real downside (cost, lag, or complexity)",
+                                                          "rubricDimensionId":  "communication_tradeoffs"
+                                                      },
+                                                      {
+                                                          "id":  "notification_service_wd_3",
+                                                          "sortOrder":  3,
+                                                          "minLevel":  "senior",
+                                                          "text":  "Describe one viable alternative",
+                                                          "rubricDimensionId":  "communication_tradeoffs"
+                                                      }
+                                                  ]
+                             },
+    "rate-limiter":  {
+                         "brief_clarify":  [
+                                               {
+                                                   "id":  "rate_limiter_bc_1",
+                                                   "sortOrder":  1,
+                                                   "minLevel":  "junior",
+                                                   "text":  "Confirm peak RPS and number of distinct tenants/keys",
+                                                   "rubricDimensionId":  "framing_priorities"
+                                               },
+                                               {
+                                                   "id":  "rate_limiter_bc_2",
+                                                   "sortOrder":  2,
+                                                   "minLevel":  "junior",
+                                                   "text":  "Clarify whether short bursts should be allowed",
+                                                   "rubricDimensionId":  "framing_priorities"
+                                               },
+                                               {
+                                                   "id":  "rate_limiter_bc_3",
+                                                   "sortOrder":  3,
+                                                   "minLevel":  "mid",
+                                                   "text":  "Confirm latency overhead budget per request",
+                                                   "rubricDimensionId":  "framing_priorities"
+                                               },
+                                               {
+                                                   "id":  "rate_limiter_bc_4",
+                                                   "sortOrder":  4,
+                                                   "minLevel":  "senior",
+                                                   "text":  "Ask about fail-open vs. fail-closed when the shared store degrades",
+                                                   "rubricDimensionId":  "framing_priorities"
+                                               }
+                                           ],
+                         "interfaces_data":  [
+                                                 {
+                                                     "id":  "rate_limiter_id_1",
+                                                     "sortOrder":  1,
+                                                     "minLevel":  "junior",
+                                                     "text":  "Compare at least two algorithms (token bucket vs. fixed/sliding window)",
+                                                     "rubricDimensionId":  "algorithm_atomicity"
+                                                 },
+                                                 {
+                                                     "id":  "rate_limiter_id_2",
+                                                     "sortOrder":  2,
+                                                     "minLevel":  "junior",
+                                                     "text":  "Define composite key schema (tenantId + route + tier)",
+                                                     "rubricDimensionId":  "algorithm_atomicity"
+                                                 },
+                                                 {
+                                                     "id":  "rate_limiter_id_3",
+                                                     "sortOrder":  3,
+                                                     "minLevel":  "mid",
+                                                     "text":  "Ensure atomic check-and-decrement (e.g., Lua script / atomic op)",
+                                                     "rubricDimensionId":  "algorithm_atomicity"
+                                                 },
+                                                 {
+                                                     "id":  "rate_limiter_id_4",
+                                                     "sortOrder":  4,
+                                                     "minLevel":  "senior",
+                                                     "text":  "Include Retry-After / remaining headers on 429 responses",
+                                                     "rubricDimensionId":  "algorithm_atomicity"
+                                                 }
+                                             ],
+                         "high_level_design":  [
+                                                   {
+                                                       "id":  "rate_limiter_hld_1",
+                                                       "sortOrder":  1,
+                                                       "minLevel":  "junior",
+                                                       "text":  "Place limiter inline at API gateway middleware before upstream services",
+                                                       "rubricDimensionId":  "algorithm_atomicity"
+                                                   },
+                                                   {
+                                                       "id":  "rate_limiter_hld_2",
+                                                       "sortOrder":  2,
+                                                       "minLevel":  "mid",
+                                                       "text":  "Keep rule configs cached in-memory on gateways with async refresh",
+                                                       "rubricDimensionId":  "algorithm_atomicity"
+                                                   },
+                                                   {
+                                                       "id":  "rate_limiter_hld_3",
+                                                       "sortOrder":  3,
+                                                       "minLevel":  "senior",
+                                                       "text":  "Use a fast shared atomic store (or sharded in-memory counters)",
+                                                       "rubricDimensionId":  "algorithm_atomicity"
+                                                   }
+                                               ],
+                         "deep_dive":  [
+                                           {
+                                               "id":  "rate_limiter_dd_1",
+                                               "sortOrder":  1,
+                                               "minLevel":  "junior",
+                                               "text":  "Add strict short timeout + circuit breaker on remote counter calls",
+                                               "rubricDimensionId":  "burst_degradation"
+                                           },
+                                           {
+                                               "id":  "rate_limiter_dd_2",
+                                               "sortOrder":  2,
+                                               "minLevel":  "junior",
+                                               "text":  "Add local in-memory fallback / emergency token buckets",
+                                               "rubricDimensionId":  "burst_degradation"
+                                           },
+                                           {
+                                               "id":  "rate_limiter_dd_3",
+                                               "sortOrder":  3,
+                                               "minLevel":  "mid",
+                                               "text":  "Show how abused keys are dropped early without saturating Redis/store",
+                                               "rubricDimensionId":  "burst_degradation"
+                                           },
+                                           {
+                                               "id":  "rate_limiter_dd_4",
+                                               "sortOrder":  4,
+                                               "minLevel":  "senior",
+                                               "text":  "Name concrete metrics (429 rate, limiter timeout %, p99 latency added)",
+                                               "rubricDimensionId":  "burst_degradation"
+                                           }
+                                       ],
+                         "wrap_debrief":  [
+                                              {
+                                                  "id":  "rate_limiter_wd_1",
+                                                  "sortOrder":  1,
+                                                  "minLevel":  "junior",
+                                                  "text":  "Explain accuracy vs. latency trade-off",
+                                                  "rubricDimensionId":  "communication_tradeoffs"
+                                              },
+                                              {
+                                                  "id":  "rate_limiter_wd_2",
+                                                  "sortOrder":  2,
+                                                  "minLevel":  "mid",
+                                                  "text":  "Name one concrete downside",
+                                                  "rubricDimensionId":  "communication_tradeoffs"
+                                              },
+                                              {
+                                                  "id":  "rate_limiter_wd_3",
+                                                  "sortOrder":  3,
+                                                  "minLevel":  "senior",
+                                                  "text":  "Mention one viable alternative (e.g., sliding window counter vs. token bucket)",
+                                                  "rubricDimensionId":  "communication_tradeoffs"
+                                              }
+                                          ]
+                     },
+    "ridesharing-dispatch":  {
+                                 "brief_clarify":  [
+                                                       {
+                                                           "id":  "ridesharing_dispatch_bc_1",
+                                                           "sortOrder":  1,
+                                                           "minLevel":  "junior",
+                                                           "text":  "Confirm active online drivers and GPS ping rate (writes/sec)",
+                                                           "rubricDimensionId":  "framing_priorities"
+                                                       },
+                                                       {
+                                                           "id":  "ridesharing_dispatch_bc_2",
+                                                           "sortOrder":  2,
+                                                           "minLevel":  "junior",
+                                                           "text":  "Confirm nearby search radius and trip matching latency target",
+                                                           "rubricDimensionId":  "framing_priorities"
+                                                       },
+                                                       {
+                                                           "id":  "ridesharing_dispatch_bc_3",
+                                                           "sortOrder":  3,
+                                                           "minLevel":  "mid",
+                                                           "text":  "Confirm single-assignment invariant (one driver, one active offer/trip)",
+                                                           "rubricDimensionId":  "framing_priorities"
+                                                       },
+                                                       {
+                                                           "id":  "ridesharing_dispatch_bc_4",
+                                                           "sortOrder":  4,
+                                                           "minLevel":  "senior",
+                                                           "text":  "Clarify whether turn-by-turn routing/maps \u0026 billing are out of scope",
+                                                           "rubricDimensionId":  "framing_priorities"
+                                                       }
+                                                   ],
+                                 "interfaces_data":  [
+                                                         {
+                                                             "id":  "ridesharing_dispatch_id_1",
+                                                             "sortOrder":  1,
+                                                             "minLevel":  "junior",
+                                                             "text":  "Encode driver location into cell ID (Geohash/H3) with short TTL (e.g., 15–30s)",
+                                                             "rubricDimensionId":  "geo_ingest_matching"
+                                                         },
+                                                         {
+                                                             "id":  "ridesharing_dispatch_id_2",
+                                                             "sortOrder":  2,
+                                                             "minLevel":  "mid",
+                                                             "text":  "Query center cell + neighboring cells to avoid edge-boundary blind spots",
+                                                             "rubricDimensionId":  "geo_ingest_matching"
+                                                         },
+                                                         {
+                                                             "id":  "ridesharing_dispatch_id_3",
+                                                             "sortOrder":  3,
+                                                             "minLevel":  "senior",
+                                                             "text":  "Model driver availability atomically (`AVAILABLE -\u003e OFFERED -\u003e ASSIGNED`) with offer timeout",
+                                                             "rubricDimensionId":  "geo_ingest_matching"
+                                                         }
+                                                     ],
+                                 "high_level_design":  [
+                                                           {
+                                                               "id":  "ridesharing_dispatch_hld_1",
+                                                               "sortOrder":  1,
+                                                               "minLevel":  "junior",
+                                                               "text":  "Separate high-throughput location ingest from durable Trip DB",
+                                                               "rubricDimensionId":  "geo_ingest_matching"
+                                                           },
+                                                           {
+                                                               "id":  "ridesharing_dispatch_hld_2",
+                                                               "sortOrder":  2,
+                                                               "minLevel":  "mid",
+                                                               "text":  "Show in-memory sharded geo index partitioned by city/region",
+                                                               "rubricDimensionId":  "geo_ingest_matching"
+                                                           },
+                                                           {
+                                                               "id":  "ridesharing_dispatch_hld_3",
+                                                               "sortOrder":  3,
+                                                               "minLevel":  "senior",
+                                                               "text":  "Show offer-accept flow with short timeout + fallback to next closest driver",
+                                                               "rubricDimensionId":  "geo_ingest_matching"
+                                                           }
+                                                       ],
+                                 "deep_dive":  [
+                                                   {
+                                                       "id":  "ridesharing_dispatch_dd_1",
+                                                       "sortOrder":  1,
+                                                       "minLevel":  "junior",
+                                                       "text":  "Subdivide hot cells dynamically (adaptive Quadtree or finer H3 resolution) or cap sampled candidates",
+                                                       "rubricDimensionId":  "stadium_hotspot_handling"
+                                                   },
+                                                   {
+                                                       "id":  "ridesharing_dispatch_dd_2",
+                                                       "sortOrder":  2,
+                                                       "minLevel":  "junior",
+                                                       "text":  "Throttle/coalesce rider polling \u0026 driver ping intervals (adaptive 2s -\u003e 8s under load)",
+                                                       "rubricDimensionId":  "stadium_hotspot_handling"
+                                                   },
+                                                   {
+                                                       "id":  "ridesharing_dispatch_dd_3",
+                                                       "sortOrder":  3,
+                                                       "minLevel":  "mid",
+                                                       "text":  "Use approximate straight-line filter before expensive routing/ETA service calls",
+                                                       "rubricDimensionId":  "stadium_hotspot_handling"
+                                                   },
+                                                   {
+                                                       "id":  "ridesharing_dispatch_dd_4",
+                                                       "sortOrder":  4,
+                                                       "minLevel":  "senior",
+                                                       "text":  "Maintain atomic single-driver reservation + track hot-cell lag, match rate, \u0026 double-assign = 0",
+                                                       "rubricDimensionId":  "stadium_hotspot_handling"
+                                                   }
+                                               ],
+                                 "wrap_debrief":  [
+                                                      {
+                                                          "id":  "ridesharing_dispatch_wd_1",
+                                                          "sortOrder":  1,
+                                                          "minLevel":  "junior",
+                                                          "text":  "Compare Quadtree vs. fixed-grid Geohash/H3",
+                                                          "rubricDimensionId":  "communication_tradeoffs"
+                                                      },
+                                                      {
+                                                          "id":  "ridesharing_dispatch_wd_2",
+                                                          "sortOrder":  2,
+                                                          "minLevel":  "mid",
+                                                          "text":  "State one concrete downside",
+                                                          "rubricDimensionId":  "communication_tradeoffs"
+                                                      },
+                                                      {
+                                                          "id":  "ridesharing_dispatch_wd_3",
+                                                          "sortOrder":  3,
+                                                          "minLevel":  "senior",
+                                                          "text":  "Describe one viable alternative",
+                                                          "rubricDimensionId":  "communication_tradeoffs"
+                                                      }
+                                                  ]
+                             },
+    "social-feed":  {
+                        "brief_clarify":  [
+                                              {
+                                                  "id":  "social_feed_bc_1",
+                                                  "sortOrder":  1,
+                                                  "minLevel":  "junior",
+                                                  "text":  "Confirm DAU, posts/sec, and feed reads/sec",
+                                                  "rubricDimensionId":  "framing_priorities"
+                                              },
+                                              {
+                                                  "id":  "social_feed_bc_2",
+                                                  "sortOrder":  2,
+                                                  "minLevel":  "junior",
+                                                  "text":  "Clarify chronological vs. ranked timeline",
+                                                  "rubricDimensionId":  "framing_priorities"
+                                              },
+                                              {
+                                                  "id":  "social_feed_bc_3",
+                                                  "sortOrder":  3,
+                                                  "minLevel":  "mid",
+                                                  "text":  "Ask about max followers (celebrities) and max following count",
+                                                  "rubricDimensionId":  "framing_priorities"
+                                              },
+                                              {
+                                                  "id":  "social_feed_bc_4",
+                                                  "sortOrder":  4,
+                                                  "minLevel":  "senior",
+                                                  "text":  "Confirm acceptable post visibility lag (eventual consistency)",
+                                                  "rubricDimensionId":  "framing_priorities"
+                                              }
+                                          ],
+                        "interfaces_data":  [
+                                                {
+                                                    "id":  "social_feed_id_1",
+                                                    "sortOrder":  1,
+                                                    "minLevel":  "junior",
+                                                    "text":  "Use cursor-based pagination (time-sortable post ID) instead of OFFSET",
+                                                    "rubricDimensionId":  "timeline_storage_architecture"
+                                                },
+                                                {
+                                                    "id":  "social_feed_id_2",
+                                                    "sortOrder":  2,
+                                                    "minLevel":  "mid",
+                                                    "text":  "Cache only compact references `(postId, authorId, createdAt)` in timelines—hydrate on read",
+                                                    "rubricDimensionId":  "timeline_storage_architecture"
+                                                },
+                                                {
+                                                    "id":  "social_feed_id_3",
+                                                    "sortOrder":  3,
+                                                    "minLevel":  "senior",
+                                                    "text":  "Support deletes/mutes/blocks cleanly on hydration",
+                                                    "rubricDimensionId":  "timeline_storage_architecture"
+                                                }
+                                            ],
+                        "high_level_design":  [
+                                                  {
+                                                      "id":  "social_feed_hld_1",
+                                                      "sortOrder":  1,
+                                                      "minLevel":  "junior",
+                                                      "text":  "Keep post API responsive by pushing fan-out work to an async queue",
+                                                      "rubricDimensionId":  "timeline_storage_architecture"
+                                                  },
+                                                  {
+                                                      "id":  "social_feed_hld_2",
+                                                      "sortOrder":  2,
+                                                      "minLevel":  "mid",
+                                                      "text":  "Show social-graph store, post store, user profile cache, and timeline cache",
+                                                      "rubricDimensionId":  "timeline_storage_architecture"
+                                                  },
+                                                  {
+                                                      "id":  "social_feed_hld_3",
+                                                      "sortOrder":  3,
+                                                      "minLevel":  "senior",
+                                                      "text":  "Show hydration step filtering deleted/blocked posts",
+                                                      "rubricDimensionId":  "timeline_storage_architecture"
+                                                  }
+                                              ],
+                        "deep_dive":  [
+                                          {
+                                              "id":  "social_feed_dd_1",
+                                              "sortOrder":  1,
+                                              "minLevel":  "junior",
+                                              "text":  "Skip push fan-out for high-follower accounts (hybrid push for normal, pull for celebrities)",
+                                              "rubricDimensionId":  "hybrid_celebrity_scaling"
+                                          },
+                                          {
+                                              "id":  "social_feed_dd_2",
+                                              "sortOrder":  2,
+                                              "minLevel":  "junior",
+                                              "text":  "Merge precomputed push timeline + recent celebrity posts on read (cached per celebrity)",
+                                              "rubricDimensionId":  "hybrid_celebrity_scaling"
+                                          },
+                                          {
+                                              "id":  "social_feed_dd_3",
+                                              "sortOrder":  3,
+                                              "minLevel":  "mid",
+                                              "text":  "Skip pushing to long-inactive users (rebuild on login)",
+                                              "rubricDimensionId":  "hybrid_celebrity_scaling"
+                                          },
+                                          {
+                                              "id":  "social_feed_dd_4",
+                                              "sortOrder":  4,
+                                              "minLevel":  "senior",
+                                              "text":  "Name concrete fan-out lag \u0026 read p99 metrics",
+                                              "rubricDimensionId":  "hybrid_celebrity_scaling"
+                                          }
+                                      ],
+                        "wrap_debrief":  [
+                                             {
+                                                 "id":  "social_feed_wd_1",
+                                                 "sortOrder":  1,
+                                                 "minLevel":  "junior",
+                                                 "text":  "Compare push, pull, and hybrid approaches clearly",
+                                                 "rubricDimensionId":  "communication_tradeoffs"
+                                             },
+                                             {
+                                                 "id":  "social_feed_wd_2",
+                                                 "sortOrder":  2,
+                                                 "minLevel":  "mid",
+                                                 "text":  "Name one downside accepted",
+                                                 "rubricDimensionId":  "communication_tradeoffs"
+                                             },
+                                             {
+                                                 "id":  "social_feed_wd_3",
+                                                 "sortOrder":  3,
+                                                 "minLevel":  "senior",
+                                                 "text":  "Note how ML ranking would change the design later",
+                                                 "rubricDimensionId":  "communication_tradeoffs"
+                                             }
+                                         ]
+                    },
+    "url-shortener":  {
+                          "brief_clarify":  [
+                                                {
+                                                    "id":  "url_shortener_bc_1",
+                                                    "sortOrder":  1,
+                                                    "minLevel":  "junior",
+                                                    "text":  "Estimate new links/sec vs. redirects/sec",
+                                                    "rubricDimensionId":  "framing_priorities"
+                                                },
+                                                {
+                                                    "id":  "url_shortener_bc_2",
+                                                    "sortOrder":  2,
+                                                    "minLevel":  "junior",
+                                                    "text":  "Clarify HTTP 301 vs. 302 behavior for analytics and revocation",
+                                                    "rubricDimensionId":  "framing_priorities"
+                                                },
+                                                {
+                                                    "id":  "url_shortener_bc_3",
+                                                    "sortOrder":  3,
+                                                    "minLevel":  "mid",
+                                                    "text":  "Confirm custom alias rules and expiration policy",
+                                                    "rubricDimensionId":  "framing_priorities"
+                                                },
+                                                {
+                                                    "id":  "url_shortener_bc_4",
+                                                    "sortOrder":  4,
+                                                    "minLevel":  "senior",
+                                                    "text":  "Confirm how fast a revoked link must stop redirecting",
+                                                    "rubricDimensionId":  "framing_priorities"
+                                                }
+                                            ],
+                          "interfaces_data":  [
+                                                  {
+                                                      "id":  "url_shortener_id_1",
+                                                      "sortOrder":  1,
+                                                      "minLevel":  "junior",
+                                                      "text":  "Define create, redirect, and editor revoke endpoints",
+                                                      "rubricDimensionId":  "api_storage_uniqueness"
+                                                  },
+                                                  {
+                                                      "id":  "url_shortener_id_2",
+                                                      "sortOrder":  2,
+                                                      "minLevel":  "mid",
+                                                      "text":  "Choose a collision-safe code generation strategy (range counter + Base62 or hash + retry)",
+                                                      "rubricDimensionId":  "api_storage_uniqueness"
+                                                  },
+                                                  {
+                                                      "id":  "url_shortener_id_3",
+                                                      "sortOrder":  3,
+                                                      "minLevel":  "senior",
+                                                      "text":  "Include expiresAt, revokedAt, and safe URL validation",
+                                                      "rubricDimensionId":  "api_storage_uniqueness"
+                                                  }
+                                              ],
+                          "high_level_design":  [
+                                                    {
+                                                        "id":  "url_shortener_hld_1",
+                                                        "sortOrder":  1,
+                                                        "minLevel":  "junior",
+                                                        "text":  "Separate write API from read-heavy redirect tier",
+                                                        "rubricDimensionId":  "api_storage_uniqueness"
+                                                    },
+                                                    {
+                                                        "id":  "url_shortener_hld_2",
+                                                        "sortOrder":  2,
+                                                        "minLevel":  "mid",
+                                                        "text":  "Show cache-aside or read-through cache ahead of primary storage",
+                                                        "rubricDimensionId":  "api_storage_uniqueness"
+                                                    },
+                                                    {
+                                                        "id":  "url_shortener_hld_3",
+                                                        "sortOrder":  3,
+                                                        "minLevel":  "senior",
+                                                        "text":  "Show how editorial revocation updates DB and invalidates cached entries",
+                                                        "rubricDimensionId":  "api_storage_uniqueness"
+                                                    }
+                                                ],
+                          "deep_dive":  [
+                                            {
+                                                "id":  "url_shortener_dd_1",
+                                                "sortOrder":  1,
+                                                "minLevel":  "junior",
+                                                "text":  "Mitigate hot-key saturation (local L1 cache, replicated read cache, or short-TTL CDN)",
+                                                "rubricDimensionId":  "hotkey_revocation"
+                                            },
+                                            {
+                                                "id":  "url_shortener_dd_2",
+                                                "sortOrder":  2,
+                                                "minLevel":  "junior",
+                                                "text":  "Prevent thundering herd on cache miss or expiry",
+                                                "rubricDimensionId":  "hotkey_revocation"
+                                            },
+                                            {
+                                                "id":  "url_shortener_dd_3",
+                                                "sortOrder":  3,
+                                                "minLevel":  "mid",
+                                                "text":  "Guarantee revocation propagates within seconds despite caching",
+                                                "rubricDimensionId":  "hotkey_revocation"
+                                            },
+                                            {
+                                                "id":  "url_shortener_dd_4",
+                                                "sortOrder":  4,
+                                                "minLevel":  "senior",
+                                                "text":  "Name concrete cache/latency/revocation observability metrics",
+                                                "rubricDimensionId":  "hotkey_revocation"
+                                            }
+                                        ],
+                          "wrap_debrief":  [
+                                               {
+                                                   "id":  "url_shortener_wd_1",
+                                                   "sortOrder":  1,
+                                                   "minLevel":  "junior",
+                                                   "text":  "State your main latency vs. freshness trade-off",
+                                                   "rubricDimensionId":  "communication_tradeoffs"
+                                               },
+                                               {
+                                                   "id":  "url_shortener_wd_2",
+                                                   "sortOrder":  2,
+                                                   "minLevel":  "mid",
+                                                   "text":  "Name one downside accepted (e.g., purge complexity or short TTL misses)",
+                                                   "rubricDimensionId":  "communication_tradeoffs"
+                                               },
+                                               {
+                                                   "id":  "url_shortener_wd_3",
+                                                   "sortOrder":  3,
+                                                   "minLevel":  "senior",
+                                                   "text":  "Mention one defensible alternative strategy",
+                                                   "rubricDimensionId":  "communication_tradeoffs"
+                                               }
+                                           ]
+                      },
+    "video-streaming":  {
+                            "brief_clarify":  [
+                                                  {
+                                                      "id":  "video_streaming_bc_1",
+                                                      "sortOrder":  1,
+                                                      "minLevel":  "junior",
+                                                      "text":  "Confirm VOD vs. live scope (and DRM/ads scope)",
+                                                      "rubricDimensionId":  "framing_priorities"
+                                                  },
+                                                  {
+                                                      "id":  "video_streaming_bc_2",
+                                                      "sortOrder":  2,
+                                                      "minLevel":  "junior",
+                                                      "text":  "Confirm uploads/day, max file size, and concurrent viewers",
+                                                      "rubricDimensionId":  "framing_priorities"
+                                                  },
+                                                  {
+                                                      "id":  "video_streaming_bc_3",
+                                                      "sortOrder":  3,
+                                                      "minLevel":  "mid",
+                                                      "text":  "Clarify target resolutions \u0026 codecs (e.g., 360p–1080p HLS/DASH)",
+                                                      "rubricDimensionId":  "framing_priorities"
+                                                  },
+                                                  {
+                                                      "id":  "video_streaming_bc_4",
+                                                      "sortOrder":  4,
+                                                      "minLevel":  "senior",
+                                                      "text":  "Confirm acceptable processing time before publish",
+                                                      "rubricDimensionId":  "framing_priorities"
+                                                  }
+                                              ],
+                            "interfaces_data":  [
+                                                    {
+                                                        "id":  "video_streaming_id_1",
+                                                        "sortOrder":  1,
+                                                        "minLevel":  "junior",
+                                                        "text":  "Multipart resumable upload with per-part ETags and resume offset",
+                                                        "rubricDimensionId":  "ingest_transcode_cdn"
+                                                    },
+                                                    {
+                                                        "id":  "video_streaming_id_2",
+                                                        "sortOrder":  2,
+                                                        "minLevel":  "mid",
+                                                        "text":  "Explicit lifecycle: UPLOADING -\u003e QUEUED -\u003e TRANSCODING -\u003e READY / FAILED",
+                                                        "rubricDimensionId":  "ingest_transcode_cdn"
+                                                    },
+                                                    {
+                                                        "id":  "video_streaming_id_3",
+                                                        "sortOrder":  3,
+                                                        "minLevel":  "senior",
+                                                        "text":  "Immutable versioned segment paths + manifest pointer (HLS `.m3u8` / DASH `.mpd`)",
+                                                        "rubricDimensionId":  "ingest_transcode_cdn"
+                                                    }
+                                                ],
+                            "high_level_design":  [
+                                                      {
+                                                          "id":  "video_streaming_hld_1",
+                                                          "sortOrder":  1,
+                                                          "minLevel":  "junior",
+                                                          "text":  "Direct multipart upload to object storage (never proxied through API)",
+                                                          "rubricDimensionId":  "ingest_transcode_cdn"
+                                                      },
+                                                      {
+                                                          "id":  "video_streaming_hld_2",
+                                                          "sortOrder":  2,
+                                                          "minLevel":  "junior",
+                                                          "text":  "Chunk raw video into parallel segments (GOP-aligned) -\u003e distributed transcode pool",
+                                                          "rubricDimensionId":  "ingest_transcode_cdn"
+                                                      },
+                                                      {
+                                                          "id":  "video_streaming_hld_3",
+                                                          "sortOrder":  3,
+                                                          "minLevel":  "mid",
+                                                          "text":  "Assemble HLS/DASH segments + master manifest -\u003e encoded bucket -\u003e CDN",
+                                                          "rubricDimensionId":  "ingest_transcode_cdn"
+                                                      },
+                                                      {
+                                                          "id":  "video_streaming_hld_4",
+                                                          "sortOrder":  4,
+                                                          "minLevel":  "senior",
+                                                          "text":  "Adaptive bitrate player switches renditions per segment dynamically",
+                                                          "rubricDimensionId":  "ingest_transcode_cdn"
+                                                      }
+                                                  ],
+                            "deep_dive":  [
+                                              {
+                                                  "id":  "video_streaming_dd_1",
+                                                  "sortOrder":  1,
+                                                  "minLevel":  "junior",
+                                                  "text":  "Add CDN origin shield / regional mid-tier cache layer",
+                                                  "rubricDimensionId":  "origin_shield_viral_spike"
+                                              },
+                                              {
+                                                  "id":  "video_streaming_dd_2",
+                                                  "sortOrder":  2,
+                                                  "minLevel":  "junior",
+                                                  "text":  "Enable request coalescing (collapsed forwarding) so 10,000 misses trigger 1 origin fetch per segment",
+                                                  "rubricDimensionId":  "origin_shield_viral_spike"
+                                              },
+                                              {
+                                                  "id":  "video_streaming_dd_3",
+                                                  "sortOrder":  3,
+                                                  "minLevel":  "mid",
+                                                  "text":  "Pre-warm early opening segments (first 30–60s) on viral/featured publish",
+                                                  "rubricDimensionId":  "origin_shield_viral_spike"
+                                              },
+                                              {
+                                                  "id":  "video_streaming_dd_4",
+                                                  "sortOrder":  4,
+                                                  "minLevel":  "senior",
+                                                  "text":  "Track cache hit ratio, origin egress bytes, rebuffer ratio, and startup time",
+                                                  "rubricDimensionId":  "origin_shield_viral_spike"
+                                              }
+                                          ],
+                            "wrap_debrief":  [
+                                                 {
+                                                     "id":  "video_streaming_wd_1",
+                                                     "sortOrder":  1,
+                                                     "minLevel":  "junior",
+                                                     "text":  "State main cost/latency/quality trade-off",
+                                                     "rubricDimensionId":  "communication_tradeoffs"
+                                                 },
+                                                 {
+                                                     "id":  "video_streaming_wd_2",
+                                                     "sortOrder":  2,
+                                                     "minLevel":  "mid",
+                                                     "text":  "Name one concrete downside",
+                                                     "rubricDimensionId":  "communication_tradeoffs"
+                                                 },
+                                                 {
+                                                     "id":  "video_streaming_wd_3",
+                                                     "sortOrder":  3,
+                                                     "minLevel":  "senior",
+                                                     "text":  "Mention one viable alternative",
+                                                     "rubricDimensionId":  "communication_tradeoffs"
+                                                 }
+                                             ]
+                        },
+    "web-crawler":  {
+                        "brief_clarify":  [
+                                              {
+                                                  "id":  "web_crawler_bc_1",
+                                                  "sortOrder":  1,
+                                                  "minLevel":  "junior",
+                                                  "text":  "Confirm target pages per day/month and average page size",
+                                                  "rubricDimensionId":  "framing_priorities"
+                                              },
+                                              {
+                                                  "id":  "web_crawler_bc_2",
+                                                  "sortOrder":  2,
+                                                  "minLevel":  "junior",
+                                                  "text":  "Ask whether headless browser JS rendering is needed",
+                                                  "rubricDimensionId":  "framing_priorities"
+                                              },
+                                              {
+                                                  "id":  "web_crawler_bc_3",
+                                                  "sortOrder":  3,
+                                                  "minLevel":  "mid",
+                                                  "text":  "Confirm politeness (robots.txt + per-domain rate limit)",
+                                                  "rubricDimensionId":  "framing_priorities"
+                                              },
+                                              {
+                                                  "id":  "web_crawler_bc_4",
+                                                  "sortOrder":  4,
+                                                  "minLevel":  "senior",
+                                                  "text":  "Confirm recrawl freshness expectations",
+                                                  "rubricDimensionId":  "framing_priorities"
+                                              }
+                                          ],
+                        "interfaces_data":  [
+                                                {
+                                                    "id":  "web_crawler_id_1",
+                                                    "sortOrder":  1,
+                                                    "minLevel":  "junior",
+                                                    "text":  "Normalize URLs (lowercase host, strip fragments, sort query params)",
+                                                    "rubricDimensionId":  "frontier_dedupe_pipeline"
+                                                },
+                                                {
+                                                    "id":  "web_crawler_id_2",
+                                                    "sortOrder":  2,
+                                                    "minLevel":  "mid",
+                                                    "text":  "Track visited URLs + content hash (SHA-256 or SimHash for near-duplicates)",
+                                                    "rubricDimensionId":  "frontier_dedupe_pipeline"
+                                                },
+                                                {
+                                                    "id":  "web_crawler_id_3",
+                                                    "sortOrder":  3,
+                                                    "minLevel":  "senior",
+                                                    "text":  "Store robots.txt rules with TTL per host",
+                                                    "rubricDimensionId":  "frontier_dedupe_pipeline"
+                                                }
+                                            ],
+                        "high_level_design":  [
+                                                  {
+                                                      "id":  "web_crawler_hld_1",
+                                                      "sortOrder":  1,
+                                                      "minLevel":  "junior",
+                                                      "text":  "Show separated front (priority) and back (per-host politeness) frontier queues",
+                                                      "rubricDimensionId":  "frontier_dedupe_pipeline"
+                                                  },
+                                                  {
+                                                      "id":  "web_crawler_hld_2",
+                                                      "sortOrder":  2,
+                                                      "minLevel":  "mid",
+                                                      "text":  "Include local/shared DNS cache to avoid bottlenecking fetchers",
+                                                      "rubricDimensionId":  "frontier_dedupe_pipeline"
+                                                  },
+                                                  {
+                                                      "id":  "web_crawler_hld_3",
+                                                      "sortOrder":  3,
+                                                      "minLevel":  "senior",
+                                                      "text":  "Close the loop: extracted links pass URL filter + dedupe before re-entering frontier",
+                                                      "rubricDimensionId":  "frontier_dedupe_pipeline"
+                                                  }
+                                              ],
+                        "deep_dive":  [
+                                          {
+                                              "id":  "web_crawler_dd_1",
+                                              "sortOrder":  1,
+                                              "minLevel":  "junior",
+                                              "text":  "Cap URL length, path depth, query params, and per-host page budget",
+                                              "rubricDimensionId":  "spider_trap_defense"
+                                          },
+                                          {
+                                              "id":  "web_crawler_dd_2",
+                                              "sortOrder":  2,
+                                              "minLevel":  "junior",
+                                              "text":  "Detect repetitive patterns / near-duplicate content loops (SimHash)",
+                                              "rubricDimensionId":  "spider_trap_defense"
+                                          },
+                                          {
+                                              "id":  "web_crawler_dd_3",
+                                              "sortOrder":  3,
+                                              "minLevel":  "mid",
+                                              "text":  "Quarantine or deprioritize offending hosts so polite frontier stays clean",
+                                              "rubricDimensionId":  "spider_trap_defense"
+                                          },
+                                          {
+                                              "id":  "web_crawler_dd_4",
+                                              "sortOrder":  4,
+                                              "minLevel":  "senior",
+                                              "text":  "Name concrete metrics (pages/s, trap-dropped URLs, host politeness violations)",
+                                              "rubricDimensionId":  "spider_trap_defense"
+                                          }
+                                      ],
+                        "wrap_debrief":  [
+                                             {
+                                                 "id":  "web_crawler_wd_1",
+                                                 "sortOrder":  1,
+                                                 "minLevel":  "junior",
+                                                 "text":  "Name main trade-off clearly",
+                                                 "rubricDimensionId":  "communication_tradeoffs"
+                                             },
+                                             {
+                                                 "id":  "web_crawler_wd_2",
+                                                 "sortOrder":  2,
+                                                 "minLevel":  "mid",
+                                                 "text":  "State one concrete downside",
+                                                 "rubricDimensionId":  "communication_tradeoffs"
+                                             },
+                                             {
+                                                 "id":  "web_crawler_wd_3",
+                                                 "sortOrder":  3,
+                                                 "minLevel":  "senior",
+                                                 "text":  "Describe one viable alternative",
+                                                 "rubricDimensionId":  "communication_tradeoffs"
+                                             }
+                                         ]
+                    },
+    "webhook-delivery":  {
+                             "brief_clarify":  [
+                                                   {
+                                                       "id":  "webhook_delivery_bc_1",
+                                                       "sortOrder":  1,
+                                                       "minLevel":  "junior",
+                                                       "text":  "Ask about average/burst event volume and fan-out per event",
+                                                       "rubricDimensionId":  "framing_priorities"
+                                                   },
+                                                   {
+                                                       "id":  "webhook_delivery_bc_2",
+                                                       "sortOrder":  2,
+                                                       "minLevel":  "junior",
+                                                       "text":  "Confirm whether ticket checkout waits on callback delivery",
+                                                       "rubricDimensionId":  "framing_priorities"
+                                                   },
+                                                   {
+                                                       "id":  "webhook_delivery_bc_3",
+                                                       "sortOrder":  3,
+                                                       "minLevel":  "mid",
+                                                       "text":  "Clarify at-least-once vs. global ordering expectations",
+                                                       "rubricDimensionId":  "framing_priorities"
+                                                   },
+                                                   {
+                                                       "id":  "webhook_delivery_bc_4",
+                                                       "sortOrder":  4,
+                                                       "minLevel":  "senior",
+                                                       "text":  "Confirm delivery-attempt history retention",
+                                                       "rubricDimensionId":  "framing_priorities"
+                                                   }
+                                               ],
+                             "interfaces_data":  [
+                                                     {
+                                                         "id":  "webhook_delivery_id_1",
+                                                         "sortOrder":  1,
+                                                         "minLevel":  "junior",
+                                                         "text":  "Separate immutable event payload from mutable delivery attempts",
+                                                         "rubricDimensionId":  "delivery_architecture_data"
+                                                     },
+                                                     {
+                                                         "id":  "webhook_delivery_id_2",
+                                                         "sortOrder":  2,
+                                                         "minLevel":  "junior",
+                                                         "text":  "Include a stable event ID for merchant deduplication",
+                                                         "rubricDimensionId":  "delivery_architecture_data"
+                                                     },
+                                                     {
+                                                         "id":  "webhook_delivery_id_3",
+                                                         "sortOrder":  3,
+                                                         "minLevel":  "mid",
+                                                         "text":  "Scope subscription and attempt reads strictly by merchant/tenant",
+                                                         "rubricDimensionId":  "delivery_architecture_data"
+                                                     },
+                                                     {
+                                                         "id":  "webhook_delivery_id_4",
+                                                         "sortOrder":  4,
+                                                         "minLevel":  "senior",
+                                                         "text":  "Consider payload size and signing (e.g., HMAC)",
+                                                         "rubricDimensionId":  "delivery_architecture_data"
+                                                     }
+                                                 ],
+                             "high_level_design":  [
+                                                       {
+                                                           "id":  "webhook_delivery_hld_1",
+                                                           "sortOrder":  1,
+                                                           "minLevel":  "junior",
+                                                           "text":  "Place a durable boundary (queue, log, or outbox) after order commit",
+                                                           "rubricDimensionId":  "delivery_architecture_data"
+                                                       },
+                                                       {
+                                                           "id":  "webhook_delivery_hld_2",
+                                                           "sortOrder":  2,
+                                                           "minLevel":  "mid",
+                                                           "text":  "Show async workers dispatching callbacks with timeouts and backoff",
+                                                           "rubricDimensionId":  "delivery_architecture_data"
+                                                       },
+                                                       {
+                                                           "id":  "webhook_delivery_hld_3",
+                                                           "sortOrder":  3,
+                                                           "minLevel":  "senior",
+                                                           "text":  "Trace how merchants query 7-day history without hitting worker memory",
+                                                           "rubricDimensionId":  "delivery_architecture_data"
+                                                       }
+                                                   ],
+                             "deep_dive":  [
+                                               {
+                                                   "id":  "webhook_delivery_dd_1",
+                                                   "sortOrder":  1,
+                                                   "minLevel":  "junior",
+                                                   "text":  "Explain head-of-line blocking / worker saturation",
+                                                   "rubricDimensionId":  "slow_destinations_recovery"
+                                               },
+                                               {
+                                                   "id":  "webhook_delivery_dd_2",
+                                                   "sortOrder":  2,
+                                                   "minLevel":  "junior",
+                                                   "text":  "Add per-destination concurrency limits or isolated slow lanes",
+                                                   "rubricDimensionId":  "slow_destinations_recovery"
+                                               },
+                                               {
+                                                   "id":  "webhook_delivery_dd_3",
+                                                   "sortOrder":  3,
+                                                   "minLevel":  "mid",
+                                                   "text":  "Define retry cutoff, dead-letter state, and safe catch-up drain",
+                                                   "rubricDimensionId":  "slow_destinations_recovery"
+                                               },
+                                               {
+                                                   "id":  "webhook_delivery_dd_4",
+                                                   "sortOrder":  4,
+                                                   "minLevel":  "senior",
+                                                   "text":  "Name concrete metrics proving healthy merchants stay under 10s",
+                                                   "rubricDimensionId":  "slow_destinations_recovery"
+                                               }
+                                           ],
+                             "wrap_debrief":  [
+                                                  {
+                                                      "id":  "webhook_delivery_wd_1",
+                                                      "sortOrder":  1,
+                                                      "minLevel":  "junior",
+                                                      "text":  "Highlight the biggest trade-off you chose",
+                                                      "rubricDimensionId":  "communication_tradeoffs"
+                                                  },
+                                                  {
+                                                      "id":  "webhook_delivery_wd_2",
+                                                      "sortOrder":  2,
+                                                      "minLevel":  "mid",
+                                                      "text":  "Name one concrete downside or operational cost",
+                                                      "rubricDimensionId":  "communication_tradeoffs"
+                                                  },
+                                                  {
+                                                      "id":  "webhook_delivery_wd_3",
+                                                      "sortOrder":  3,
+                                                      "minLevel":  "senior",
+                                                      "text":  "Describe one viable alternative architecture",
+                                                      "rubricDimensionId":  "communication_tradeoffs"
+                                                  }
+                                              ]
+                         }
+}

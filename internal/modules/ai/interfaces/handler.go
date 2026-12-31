@@ -53,12 +53,20 @@ func (h *Handler) RegisterRoutes(r chi.Router, requireAuth func(http.Handler) ht
 
 func (h *Handler) capabilities(w http.ResponseWriter, _ *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
+	var interviewModes []string
+	interviewEnabled := h.service.InterviewEnabled()
+	if interviewEnabled {
+		interviewModes = []string{"guided"}
+	}
 	response.OK(w, domain.CapabilitiesResponse{
-		AIEnabled:         h.service.Enabled(),
-		STTEnabled:        h.transcribeService.Enabled(),
-		NibEnabled:        h.service.NibEnabled(),
-		PlaygroundEnabled: h.service.PlaygroundEnabled(),
-		AIProvider:        h.service.ProviderName(),
+		AIEnabled:          h.service.Enabled(),
+		STTEnabled:         h.transcribeService.Enabled(),
+		NibEnabled:         h.service.NibEnabled(),
+		PlaygroundEnabled:  h.service.PlaygroundEnabled(),
+		InterviewEnabled:   interviewEnabled,
+		InterviewModes:     interviewModes,
+		AIProvider:         h.service.ProviderName(),
+		PlaygroundProvider: h.service.PlaygroundProviderName(),
 	})
 }
 

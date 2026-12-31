@@ -1,0 +1,322 @@
+{
+  "slug": "url-shortener",
+  "version": 1,
+  "policyVersion": 1,
+  "rubricVersion": 1,
+  "published": true,
+  "lifecycleStatus": "published",
+  "sortOrder": 2,
+  "title": "Short shareable links for a newsroom",
+  "difficulty": "foundations",
+  "estimatedMinutes": 30,
+  "topics": ["storage", "fundamentals"],
+  "summary": "Design short-link creation, ultra-fast redirects, expiration, and prompt editorial revocation under heavy read skew.",
+  "brief": "A digital newsroom wants editors and automated publishing pipelines to generate short shareable links for breaking stories. Links can have an expiration date, optional custom aliases, and must be revocable by editors when a story is pulled.",
+  "startingInstructions": "Sketch the write path, redirect read path, and caching layer. Clarify read/write asymmetry and alias collision expectations before designing storage.",
+  "candidateGoals": [
+    "Generate globally unique short codes without central bottleneck contention",
+    "Serve high-read redirects with low latency and explicit 301 vs. 302 reasoning",
+    "Support expiry, custom aliases, and fast editorial link revocation",
+    "Protect storage when a single breaking-news link becomes a hot key"
+  ],
+  "stages": [
+    {
+      "id": "brief_clarify",
+      "title": "Brief & clarify",
+      "goal": "Confirm read/write ratio, code length, expiry, analytics scope, and revocation SLA.",
+      "prompt": "Ask clarifying questions about traffic scale, read/write asymmetry, link lifetime, and revocation speed before drawing.",
+      "skipAllowed": true,
+      "checklist": [
+        "Estimate new links/sec vs. redirects/sec",
+        "Clarify HTTP 301 vs. 302 behavior for analytics and revocation",
+        "Confirm custom alias rules and expiration policy",
+        "Confirm how fast a revoked link must stop redirecting"
+      ],
+      "starterQuestions": [
+        "What is the expected rate of link creation vs. redirect reads?",
+        "How quickly must a revoked link stop redirecting to the original article?",
+        "Are detailed click analytics required, or out of scope for v1?"
+      ],
+      "exampleFormat": {
+        "label": "Example checkpoint structure",
+        "lines": [
+          "Scale: [writes/s, reads/s, 5-year storage estimate]",
+          "Key SLA: [p99 redirect latency, revocation propagation window]",
+          "Non-goals: [full BI clickstream, user accounts]"
+        ]
+      },
+      "tip": "Always check whether permanent caching (301) conflicts with revocation requirements."
+    },
+    {
+      "id": "interfaces_data",
+      "title": "Interfaces & data",
+      "goal": "Define create/redirect/revoke contracts, short-code generation, and storage schema.",
+      "prompt": "Specify the core APIs, link record schema, uniqueness invariant for codes/aliases, and redirect status code choice.",
+      "skipAllowed": true,
+      "checklist": [
+        "Define create, redirect, and editor revoke endpoints",
+        "Choose a collision-safe code generation strategy (range counter + Base62 or hash + retry)",
+        "Include expiresAt, revokedAt, and safe URL validation"
+      ],
+      "starterQuestions": [
+        "Should custom aliases share the same namespace as generated codes?"
+      ],
+      "exampleFormat": {
+        "label": "Example checkpoint structure",
+        "lines": [
+          "APIs: POST /links, GET /{code} (302), DELETE /links/{code}",
+          "Schema: ShortLink(code PK, targetUrl, expiresAt, status, createdAt)",
+          "Code gen: pre-allocated range allocator + Base62 encoding"
+        ]
+      },
+      "tip": "Validate destination URL schemes to allow only HTTPS and block internal-network redirects."
+    },
+    {
+      "id": "high_level_design",
+      "title": "High-level design",
+      "goal": "Draw creation, redirect read-through cache, and revocation paths.",
+      "prompt": "Draw the main components connecting editors, API nodes, cache, database, and optional edge cache. Walk through reads, writes, and revocations.",
+      "skipAllowed": true,
+      "checklist": [
+        "Separate write API from read-heavy redirect tier",
+        "Show cache-aside or read-through cache ahead of primary storage",
+        "Show how editorial revocation updates DB and invalidates cached entries"
+      ],
+      "starterQuestions": [
+        "Is a CDN or edge cache safe if editors must revoke links quickly?"
+      ],
+      "exampleFormat": {
+        "label": "Example checkpoint structure",
+        "lines": [
+          "Write: Editor -> API -> ID range allocator -> DB",
+          "Read: Client -> Edge/API -> Cache -> DB fallback (302)",
+          "Revoke: Editor -> DB status update -> cache purge"
+        ]
+      },
+      "tip": "Submitting your baseline unlocks the traffic-spike constraint."
+    },
+    {
+      "id": "deep_dive",
+      "title": "Deep dive",
+      "goal": "Protect storage and cache under a 100× breaking-news hot key while revoking cleanly.",
+      "prompt": "Adapt your design for the breaking-news spike and explain hot-key absorption, stampede protection, and prompt revocation.",
+      "skipAllowed": true,
+      "checklist": [
+        "Mitigate hot-key saturation (local L1 cache, replicated read cache, or short-TTL CDN)",
+        "Prevent thundering herd on cache miss or expiry",
+        "Guarantee revocation propagates within seconds despite caching",
+        "Name concrete cache/latency/revocation observability metrics"
+      ],
+      "starterQuestions": [
+        "What happens if an editor revokes the hot link during the 100× spike?"
+      ],
+      "exampleFormat": {
+        "label": "Example checkpoint structure",
+        "lines": [
+          "Hot key: tiny in-process LRU + Redis read replicas or short-TTL edge",
+          "Revoke: versioned purge pub/sub to local caches + negative cache",
+          "Metrics: L1/L2 hit ratio, DB QPS, revocation lag"
+        ]
+      },
+      "tip": "Negative caching revoked codes prevents attackers or retries from hammering the DB."
+    },
+    {
+      "id": "wrap_debrief",
+      "title": "Wrap & debrief",
+      "goal": "Summarize the main caching/revocation trade-off and an alternative approach.",
+      "prompt": "Summarize your hardest trade-off between redirect speed and instant revocation, name one downside, and describe one viable alternative.",
+      "skipAllowed": false,
+      "checklist": [
+        "State your main latency vs. freshness trade-off",
+        "Name one downside accepted (e.g., purge complexity or short TTL misses)",
+        "Mention one defensible alternative strategy"
+      ],
+      "starterQuestions": [
+        "What would change if the link volume grew 10× next year?"
+      ],
+      "exampleFormat": {
+        "label": "Example checkpoint structure",
+        "lines": [
+          "Trade-off: 302 + short-TTL L1 cache vs. 301 browser caching",
+          "Downside: slightly higher origin load and purge coordination",
+          "Alternative: edge KV with push invalidation"
+        ]
+      },
+      "tip": "Submit this final checkpoint, then click Finish to get your debrief."
+    }
+  ],
+  "facts": [
+    {
+      "id": "fact_volume",
+      "category": "volume",
+      "topics": ["volume", "traffic", "qps", "read", "write", "ratio", "scale"],
+      "canonicalAnswer": "Expect roughly 50 new links per second on average (500/s burst) and 15,000 redirects per second on average (100:1 to 300:1 read-heavy).",
+      "relatedStage": "brief_clarify",
+      "disclosurePolicy": "on_request"
+    },
+    {
+      "id": "fact_revocation",
+      "category": "consistency",
+      "topics": ["revoke", "delete", "pull", "freshness", "propagation", "sla", "ttl"],
+      "canonicalAnswer": "When an editor revokes a link, redirects must stop within 15 seconds globally and return a clean 404 or 410 page.",
+      "relatedStage": "brief_clarify",
+      "disclosurePolicy": "on_request"
+    },
+    {
+      "id": "fact_code_length",
+      "category": "schema",
+      "topics": ["length", "characters", "alias", "custom", "base62", "collision", "unique"],
+      "canonicalAnswer": "Generated codes should be 7 characters from Base62 (0-9, a-z, A-Z). Optional custom aliases share the namespace and are unique.",
+      "relatedStage": "interfaces_data",
+      "disclosurePolicy": "on_request"
+    },
+    {
+      "id": "fact_retention",
+      "category": "retention",
+      "topics": ["retention", "expiry", "expire", "years", "storage", "ttl"],
+      "canonicalAnswer": "Keep active link mappings for at least 5 years unless explicitly expired or revoked earlier.",
+      "relatedStage": "brief_clarify",
+      "disclosurePolicy": "on_request"
+    },
+    {
+      "id": "fact_analytics",
+      "category": "scope",
+      "topics": ["analytics", "clicks", "metrics", "tracking", "counter"],
+      "canonicalAnswer": "Detailed per-user click attribution is out of scope. Basic aggregate redirect counting is optional—explain if it affects your 301 vs. 302 choice.",
+      "relatedStage": "brief_clarify",
+      "disclosurePolicy": "out_of_scope"
+    },
+    {
+      "id": "fact_security",
+      "category": "security",
+      "topics": ["security", "auth", "phishing", "validation", "scheme", "abuse"],
+      "canonicalAnswer": "Only authenticated newsroom editors and publishing services may create or revoke links; validate target URL schemes to prevent open redirects to unsafe schemes.",
+      "relatedStage": "interfaces_data",
+      "disclosurePolicy": "open_choice"
+    }
+  ],
+  "constraints": [
+    {
+      "id": "breaking_news_hot_key",
+      "eligibleAfterStage": "high_level_design",
+      "title": "A breaking-news link spikes to 100× normal traffic",
+      "displayText": "A single front-page link suddenly receives 100× normal redirect volume—saturating one cache shard—while editors need the ability to revoke that exact link within 15 seconds if a correction is issued.",
+      "expectedReasoning": "Eliminate single-shard cache bottleneck via in-process L1 LRU with short TTL, replicated read caches, or edge CDN with purge API. Prevent cache stampede via request coalescing/singleflight. Keep revocation propagation under 15s via invalidation broadcast + 302 status (avoiding permanent 301 browser cache) and negative caching for revoked codes.",
+      "scoringAnchors": [
+        "Identifies single cache shard / hot-key saturation failure mode",
+        "Uses L1 local cache, edge caching, or replicated keys to absorb 100× skew",
+        "Preserves 15-second revocation SLA via 302 + short TTL / active purge",
+        "Handles cache-miss stampede and tracks revocation propagation lag"
+      ]
+    }
+  ],
+  "hints": {
+    "brief_clarify": [
+      { "id": "us_bc_1", "order": 1, "text": "Ask about the read-to-write ratio and how fast a revoked link must stop redirecting." },
+      { "id": "us_bc_2", "order": 2, "text": "Think about how HTTP 301 (permanent) behaves in browsers if a link is later pulled." }
+    ],
+    "interfaces_data": [
+      { "id": "us_id_1", "order": 1, "text": "7 Base62 characters give 62^7 ≈ 3.5 trillion unique codes—compare range allocation vs. random hash retries." },
+      { "id": "us_id_2", "order": 2, "text": "Store status/revokedAt and expiresAt cleanly alongside targetUrl so reads check validity in one lookup." }
+    ],
+    "high_level_design": [
+      { "id": "us_hld_1", "order": 1, "text": "Keep redirect reads completely off the code-allocation path." },
+      { "id": "us_hld_2", "order": 2, "text": "Explicitly show what updates when an editor clicks Revoke." }
+    ],
+    "deep_dive": [
+      { "id": "us_dd_1", "order": 1, "text": "Even a fast Redis cluster has a single-shard hot-key limit—consider an L1 in-memory cache with a short TTL or edge layer." },
+      { "id": "us_dd_2", "order": 2, "text": "Negative-cache revoked codes for a short window so repeated hits return 410 without hitting primary DB." }
+    ],
+    "wrap_debrief": [
+      { "id": "us_wd_1", "order": 1, "text": "Contrast short-TTL cache + active purge against permanent 301 caching." }
+    ]
+  },
+  "rubric": [
+    {
+      "id": "framing_priorities",
+      "title": "Framing and priorities",
+      "weight": 20,
+      "stages": ["brief_clarify"],
+      "anchors": {
+        "1": "Ignores read/write skew or picks permanent 301 redirects despite editorial revocation.",
+        "2": "Identifies read-heavy traffic but misses revocation SLA or 5-year storage math.",
+        "3": "Quantifies read/write asymmetry, states 15s revocation SLA, and picks 302 (or bounded 301 trade-off) deliberately.",
+        "4": "Links capacity estimates directly to cache sizing, namespace size (62^7), and explicit non-goals."
+      },
+      "alternateApproaches": [
+        "302 Found for revocation control vs. 301 with explicit warning that browsers cache permanently"
+      ],
+      "commonOmissions": [
+        "Revocation latency vs. HTTP 301 browser caching",
+        "Custom alias namespace collisions"
+      ],
+      "minimumEvidence": "Clarified read/write scale, revocation SLA, and redirect status reasoning.",
+      "followUpFocus": "Verify how revocation works if clients already cached the redirect."
+    },
+    {
+      "id": "api_storage_uniqueness",
+      "title": "Code generation, API and storage",
+      "weight": 30,
+      "stages": ["interfaces_data", "high_level_design"],
+      "anchors": {
+        "1": "Generates non-unique codes or queries a single DB lock per write with no caching tier.",
+        "2": "Covers basic CRUD and cache-aside but leaves alias conflicts or DB write contention vague.",
+        "3": "Uses collision-safe code generation, separates read/write paths, models expiry/status, and authenticates mutations.",
+        "4": "Details pre-allocated ID ranges (or KGS) with crash tolerance, URL scheme validation, and safe custom-alias uniqueness."
+      },
+      "alternateApproaches": [
+        "Coordinated range allocator (ZooKeeper/DB hi-lo lease) + Base62",
+        "Random Base62 generation with unique DB constraint and bounded collision retry"
+      ],
+      "commonOmissions": [
+        "Open-redirect / unsafe scheme validation",
+        "Shared uniqueness check for generated codes vs. custom aliases"
+      ],
+      "minimumEvidence": "Endpoints, schema, uniqueness strategy, and read/write board topology.",
+      "followUpFocus": "Ask how uniqueness is enforced across concurrent writers and custom aliases."
+    },
+    {
+      "id": "hotkey_revocation",
+      "title": "Hot keys and revocation recovery",
+      "weight": 35,
+      "stages": ["deep_dive"],
+      "anchors": {
+        "1": "Leaves one cache shard absorbing the 100× spike or disables revocation.",
+        "2": "Adds generic caching or autoscaling without explaining single-key saturation or 15s purge.",
+        "3": "Adds hot-key mitigation (L1 cache, replicated key, or edge CDN), stampede guard, and revocation propagation under 15s.",
+        "4": "Combines short-TTL L1/edge cache with pub/sub invalidation, negative caching for revoked codes, and concrete lag SLIs."
+      },
+      "alternateApproaches": [
+        "In-process L1 LRU cache (5–10s TTL) + pub/sub invalidation",
+        "CDN edge KV with explicit purge API and 302 responses"
+      ],
+      "commonOmissions": [
+        "Thundering herd / singleflight coalescing on cache expiry",
+        "Negative caching revoked links"
+      ],
+      "minimumEvidence": "Updated board/explanation addressing the 100× hot key and 15s revocation.",
+      "followUpFocus": "Ask what happens in the 5 seconds right after an editor clicks Revoke."
+    },
+    {
+      "id": "communication_tradeoffs",
+      "title": "Communication and trade-offs",
+      "weight": 15,
+      "stages": ["wrap_debrief"],
+      "anchors": {
+        "1": "No clear trade-off articulated.",
+        "2": "Generic pros/cons detached from the drawn design.",
+        "3": "States main trade-off, one real downside, and one reasonable alternative.",
+        "4": "Ties cache TTL/freshness cost directly to operational load and defines a trigger to evolve."
+      },
+      "alternateApproaches": [
+        "Comparing range-allocated sequential codes (predictable) vs. shuffled/permuted Base62 or salted hash"
+      ],
+      "commonOmissions": [
+        "Code enumerability/predictability trade-off for draft or private news links"
+      ],
+      "minimumEvidence": "Wrap-up checkpoint naming trade-off, downside, and alternative.",
+      "followUpFocus": "Ask what downside they accepted by keeping revocation under 15 seconds."
+    }
+  ],
+  "nextPracticeSlugs": ["rate-limiter", "key-value-store"]
+}

@@ -1,0 +1,371 @@
+{
+  "slug": "webhook-delivery",
+  "version": 1,
+  "policyVersion": 1,
+  "rubricVersion": 1,
+  "published": true,
+  "lifecycleStatus": "published",
+  "sortOrder": 1,
+  "title": "Webhook delivery for a ticketing platform",
+  "difficulty": "intermediate",
+  "estimatedMinutes": 40,
+  "topics": ["async", "reliability", "fundamentals"],
+  "summary": "Design reliable outbound webhook delivery, retry behavior, and merchant attempt inspection for order lifecycle events.",
+  "brief": "A ticketing platform needs to notify merchants when an order is confirmed, changed, or refunded. Merchants configure callback URLs. Design event delivery, retry behavior, and a way for a merchant to inspect recent attempts.",
+  "startingInstructions": "Use the canvas to sketch components and arrows as you explain each stage. Start by asking clarifying questions and stating the assumptions that shape your design. Callback endpoints are conceptual—Interview Room never makes external network requests.",
+  "candidateGoals": [
+    "Decouple ticket purchase completion from outbound callback delivery",
+    "Define delivery semantics, event identifiers, and merchant inspection contracts",
+    "Explain durable enqueueing, bounded retries, and duplicate handling",
+    "Isolate slow or failing merchant endpoints so healthy merchants stay fast"
+  ],
+  "stages": [
+    {
+      "id": "brief_clarify",
+      "title": "Brief & clarify",
+      "goal": "Confirm volume, delivery semantics, responsiveness targets, and retention before sketching.",
+      "prompt": "Read the brief carefully. Ask any clarifying questions you need, and share the assumptions and priorities that will guide your design.",
+      "skipAllowed": true,
+      "checklist": [
+        "Ask about average/burst event volume and fan-out per event",
+        "Confirm whether ticket checkout waits on callback delivery",
+        "Clarify at-least-once vs. global ordering expectations",
+        "Confirm delivery-attempt history retention"
+      ],
+      "starterQuestions": [
+        "What is the average and peak event rate, and typical fan-out per order event?",
+        "Does ticket purchase need to wait on merchant callbacks, and is at-least-once acceptable?",
+        "How long should merchants be able to inspect recent delivery attempts?"
+      ],
+      "exampleFormat": {
+        "label": "Example checkpoint structure",
+        "lines": [
+          "In scope: order event callbacks, retries, 7-day merchant attempt history",
+          "Out of scope: strict global ordering, exactly-once HTTP",
+          "Capacity: [avg/peak events × fan-out = callbacks/s]"
+        ]
+      },
+      "tip": "Decoupling checkout from outbound HTTP is the foundational decision for this prompt."
+    },
+    {
+      "id": "interfaces_data",
+      "title": "Interfaces & data",
+      "goal": "Define core operations, entities, idempotency keys, and volume estimates.",
+      "prompt": "Outline the core APIs or merchant-facing operations, key data records (events, subscriptions, delivery attempts), and invariants like duplicate handling.",
+      "skipAllowed": true,
+      "checklist": [
+        "Separate immutable event payload from mutable delivery attempts",
+        "Include a stable event ID for merchant deduplication",
+        "Scope subscription and attempt reads strictly by merchant/tenant",
+        "Consider payload size and signing (e.g., HMAC)"
+      ],
+      "starterQuestions": [
+        "Roughly how large is a typical order event payload?",
+        "Are there signing, tenant-isolation, or outbound URL safety rules?"
+      ],
+      "exampleFormat": {
+        "label": "Example checkpoint structure",
+        "lines": [
+          "APIs: manage subscriptions, list delivery attempts (tenant-scoped), replay",
+          "Entities: Event(id, type, payload), Subscription(merchantId, url), Attempt(status, code)",
+          "Invariants: immutable eventId, 7-day status retention"
+        ]
+      },
+      "tip": "Keeping replay independently authorized avoids cross-tenant leaks."
+    },
+    {
+      "id": "high_level_design",
+      "title": "High-level design",
+      "goal": "Draw the happy path from order confirmation to merchant callback delivery and inspection.",
+      "prompt": "Draw the main components and arrows on the board, then submit a short walkthrough of the write path, delivery path, and merchant status read path.",
+      "skipAllowed": true,
+      "checklist": [
+        "Place a durable boundary (queue, log, or outbox) after order commit",
+        "Show async workers dispatching callbacks with timeouts and backoff",
+        "Trace how merchants query 7-day history without hitting worker memory"
+      ],
+      "starterQuestions": [
+        "Is a transactional outbox preferable over direct broker publish here?"
+      ],
+      "exampleFormat": {
+        "label": "Example checkpoint structure",
+        "lines": [
+          "Write: Order service -> DB + outbox -> queue",
+          "Deliver: Worker -> merchant HTTPS endpoint -> attempt store",
+          "Read: Merchant API -> indexed attempts by (merchantId, createdAt)"
+        ]
+      },
+      "tip": "Submitting this baseline unlocks the mid-interview constraint for your deep dive."
+    },
+    {
+      "id": "deep_dive",
+      "title": "Deep dive",
+      "goal": "Adapt your design to handle the revealed constraint, failure recovery, and isolation.",
+      "prompt": "Update your board to address the constraint and explain how healthy merchants remain protected, how backlog drains, and what happens when a destination never recovers.",
+      "skipAllowed": true,
+      "checklist": [
+        "Explain head-of-line blocking / worker saturation",
+        "Add per-destination concurrency limits or isolated slow lanes",
+        "Define retry cutoff, dead-letter state, and safe catch-up drain",
+        "Name concrete metrics proving healthy merchants stay under 10s"
+      ],
+      "starterQuestions": [
+        "When the slow merchant recovers, how do we avoid a self-inflicted traffic spike?"
+      ],
+      "exampleFormat": {
+        "label": "Example checkpoint structure",
+        "lines": [
+          "Isolation: fast vs. quarantine lanes (or per-tenant semaphore + short timeout)",
+          "Cutoff: exponential backoff + max retries -> DLQ + merchant alert",
+          "Metrics: healthy p95 delivery age, slow-lane depth, DLQ count"
+        ]
+      },
+      "tip": "Connect every mitigation directly to the boxes and arrows you changed on the board."
+    },
+    {
+      "id": "wrap_debrief",
+      "title": "Wrap & debrief",
+      "goal": "Summarize your hardest trade-off, its downside, and a viable alternative.",
+      "prompt": "Summarize the most important trade-off in your design, name one downside you accepted, and mention one reasonable alternative approach before finishing.",
+      "skipAllowed": false,
+      "checklist": [
+        "Highlight the biggest trade-off you chose",
+        "Name one concrete downside or operational cost",
+        "Describe one viable alternative architecture"
+      ],
+      "starterQuestions": [
+        "Which part of my design has the weakest evidence before I finish?"
+      ],
+      "exampleFormat": {
+        "label": "Example checkpoint structure",
+        "lines": [
+          "Trade-off: lane isolation vs. scheduler state complexity",
+          "Downside: extra queues/metrics to operate",
+          "Alternative: shared queue with strict per-tenant concurrency tokens"
+        ]
+      },
+      "tip": "Submit this final checkpoint, then click Finish to generate your evidence-linked debrief."
+    }
+  ],
+  "facts": [
+    {
+      "id": "fact_volume",
+      "category": "volume",
+      "topics": ["volume", "traffic", "qps", "tps", "scale", "fan-out", "fanout", "burst", "rate"],
+      "canonicalAnswer": "1,000 events per second on average, with bursts up to 5,000 events per second. Plan for a typical fan-out of two merchant destinations per event.",
+      "relatedStage": "brief_clarify",
+      "disclosurePolicy": "on_request"
+    },
+    {
+      "id": "fact_semantics",
+      "category": "delivery_semantics",
+      "topics": ["ordering", "order", "at-least-once", "exactly-once", "duplicate", "idempotency", "delivery"],
+      "canonicalAnswer": "At-least-once delivery is acceptable. Merchants can deduplicate using a stable event ID; strict global ordering across events is outside the brief.",
+      "relatedStage": "brief_clarify",
+      "disclosurePolicy": "on_request"
+    },
+    {
+      "id": "fact_responsiveness",
+      "category": "latency",
+      "topics": ["latency", "sla", "slo", "timeout", "speed", "responsiveness", "purchase", "checkout", "fast"],
+      "canonicalAnswer": "The ticket purchase path should complete independently of callback delivery. Most healthy destinations should receive a first delivery attempt within 10 seconds.",
+      "relatedStage": "brief_clarify",
+      "disclosurePolicy": "on_request"
+    },
+    {
+      "id": "fact_retention",
+      "category": "retention",
+      "topics": ["retention", "history", "logs", "audit", "days", "ttl", "replay", "storage"],
+      "canonicalAnswer": "Merchants need to inspect recent delivery status for 7 days. Choose and justify payload storage and manual replay retention separately.",
+      "relatedStage": "interfaces_data",
+      "disclosurePolicy": "on_request"
+    },
+    {
+      "id": "fact_security",
+      "category": "security",
+      "topics": ["auth", "signature", "hmac", "tenant", "isolation", "security", "ssrf", "secret", "signing"],
+      "canonicalAnswer": "Merchants must only see their own delivery attempts and subscriptions. Payload signing (e.g., HMAC with rotation) and outbound URL safety are good open design choices—explain your trade-off.",
+      "relatedStage": "interfaces_data",
+      "disclosurePolicy": "open_choice"
+    },
+    {
+      "id": "fact_payload_size",
+      "category": "payload",
+      "topics": ["payload", "size", "bytes", "kb", "schema", "body"],
+      "canonicalAnswer": "Assume order event payloads average a few kilobytes (around 2–8 KB) and contain immutable event metadata rather than full ticket PDFs.",
+      "relatedStage": "interfaces_data",
+      "disclosurePolicy": "on_request"
+    },
+    {
+      "id": "fact_global_ordering",
+      "category": "scope",
+      "topics": ["global ordering", "fifo", "strict order", "exactly once", "graphql", "billing"],
+      "canonicalAnswer": "Strict global ordering and exactly-once external HTTP delivery are outside this brief. You can mention per-order versioning if helpful, and focus on durable at-least-once delivery.",
+      "relatedStage": "brief_clarify",
+      "disclosurePolicy": "out_of_scope"
+    }
+  ],
+  "constraints": [
+    {
+      "id": "slow_merchant_destination",
+      "eligibleAfterStage": "high_level_design",
+      "title": "One merchant destination slows to 15 seconds",
+      "displayText": "During a peak sale, a single merchant's webhook endpoint begins taking 15 seconds to respond per callback—slow enough to saturate shared delivery workers while other merchants still expect first delivery within 10 seconds.",
+      "expectedReasoning": "Protect healthy merchants via per-destination concurrency limits, partitioned queues/lanes, or adaptive admission/circuit breaking. Explain how backlog for the slow merchant is bounded/drained, what happens if it never recovers (retry cap + dead-letter/pause + merchant alerting/replay), and which metrics show isolation works.",
+      "scoringAnchors": [
+        "Identifies worker-pool/head-of-line saturation failure mechanism",
+        "Introduces bounded per-tenant/destination concurrency, partitioned queues, or admission fairness",
+        "Explains backlog drain, retry cutoff / dead-letter / replay lifecycle",
+        "Names concrete observability metrics (e.g., per-destination latency, queue age, p95 healthy first-delivery time)"
+      ]
+    }
+  ],
+  "hints": {
+    "brief_clarify": [
+      {
+        "id": "hint_bc_1",
+        "order": 1,
+        "text": "Ask about expected event rate, burst factor, and how many destinations receive a typical event."
+      },
+      {
+        "id": "hint_bc_2",
+        "order": 2,
+        "text": "Confirm whether the ticket purchase path can wait on merchant callbacks, and whether at-least-once delivery is acceptable."
+      }
+    ],
+    "interfaces_data": [
+      {
+        "id": "hint_id_1",
+        "order": 1,
+        "text": "Give each event a stable immutable ID so merchants can deduplicate retries."
+      },
+      {
+        "id": "hint_id_2",
+        "order": 2,
+        "text": "Separate event/subscription metadata from individual delivery attempt records so merchants can inspect recent tries cleanly."
+      }
+    ],
+    "high_level_design": [
+      {
+        "id": "hint_hld_1",
+        "order": 1,
+        "text": "Place a durable boundary (queue, log, or transactional outbox) between order confirmation and outbound HTTP workers."
+      },
+      {
+        "id": "hint_hld_2",
+        "order": 2,
+        "text": "Show how a merchant reads their 7-day delivery history without querying worker memory or another tenant's data."
+      }
+    ],
+    "deep_dive": [
+      {
+        "id": "hint_dd_1",
+        "order": 1,
+        "text": "Think about head-of-line blocking: how do you stop one slow destination from holding every worker thread?"
+      },
+      {
+        "id": "hint_dd_2",
+        "order": 2,
+        "text": "Explain what happens after repeated failures—backoff, circuit breaker or quarantine lane, dead-letter state, and manual replay authorization."
+      }
+    ],
+    "wrap_debrief": [
+      {
+        "id": "hint_wd_1",
+        "order": 1,
+        "text": "Name the biggest trade-off you chose (e.g., per-destination state complexity vs. noisy-neighbor isolation) and one downside."
+      }
+    ]
+  },
+  "rubric": [
+    {
+      "id": "framing_priorities",
+      "title": "Framing and priorities",
+      "weight": 20,
+      "stages": ["brief_clarify"],
+      "anchors": {
+        "1": "Treats callback delivery as part of synchronous checkout or ignores volume/semantics constraints.",
+        "2": "Mentions async delivery or retries, but omits fan-out volume math or delivery semantics trade-offs.",
+        "3": "Separates ticket purchase from callback delivery, states at-least-once semantics, and uses average/burst volume and fan-out to reason about capacity.",
+        "4": "Quantifies peak delivery throughput (e.g., 10k callbacks/s during burst), clearly separates payload vs. audit retention, and frames non-goals like global ordering explicitly."
+      },
+      "alternateApproaches": [
+        "Estimating capacity via transactional outbox write rate vs. direct broker publish rate",
+        "Handling ordering optionally via per-order version numbers in the payload while preserving at-least-once semantics"
+      ],
+      "commonOmissions": [
+        "Multiplying event rate by destination fan-out",
+        "Distinguishing purchase completion SLO from callback delivery SLO"
+      ],
+      "minimumEvidence": "Clarification checkpoint, stated assumptions, or explicit volume reasoning.",
+      "followUpFocus": "Check whether the candidate quantified fan-out and decoupled checkout from delivery."
+    },
+    {
+      "id": "delivery_architecture_data",
+      "title": "Delivery architecture and data",
+      "weight": 30,
+      "stages": ["interfaces_data", "high_level_design"],
+      "anchors": {
+        "1": "Draws a broken handoff (e.g., fire-and-forget in-memory thread) or fails to explain event IDs, retries, or merchant-scoped reads.",
+        "2": "Shows a queue and database box, but leaves durable handoff, duplicate handling, or status query scoping vague.",
+        "3": "Explains a durable handoff from order completion to delivery, an event identifier and status model, and a bounded retry policy. Explains tenant-scoped status access and uses independently authorized replay if replay is proposed.",
+        "4": "Adds transactional outbox/CDC crash-safety reasoning, explicit exponential backoff with jitter, clear attempt schema separating immutable payload from mutable attempts, and signed webhook headers."
+      },
+      "alternateApproaches": [
+        "Transactional outbox table with poller/CDC feeding a durable queue or log",
+        "Direct event table + scheduled retry index in PostgreSQL without a separate broker for moderate scale"
+      ],
+      "commonOmissions": [
+        "Atomic gap between committing an order and publishing the webhook event",
+        "Tenant scoping on delivery inspection and replay endpoints"
+      ],
+      "minimumEvidence": "Board components and connectors (or equivalent text explanation) describing durable enqueue, event/attempt data model, retries, and status lookup.",
+      "followUpFocus": "Probe the crash boundary between committing the order and scheduling delivery, plus duplicate event IDs."
+    },
+    {
+      "id": "slow_destinations_recovery",
+      "title": "Slow destinations and recovery",
+      "weight": 35,
+      "stages": ["deep_dive"],
+      "anchors": {
+        "1": "Leaves a single shared worker pool with long timeouts and unbounded retries so one slow merchant starves everyone.",
+        "2": "Mentions shorter timeouts or a DLQ without explaining how healthy tenants stay isolated or how backlog drains.",
+        "3": "Protects healthy destinations with bounded concurrency or other defensible isolation, explains how backlog drains and what happens when a destination never recovers, and identifies a relevant measurement.",
+        "4": "Combines fair scheduling/quarantine lanes with adaptive circuit breaking, bounded storage/TTL for backlogs, controlled catch-up rate limits on recovery, and clear SLI alerting (healthy vs. quarantined queues)."
+      },
+      "alternateApproaches": [
+        "Partitioned queues (fast lane vs. slow/quarantine lane) with separate worker concurrency budgets",
+        "Shared queue with per-destination in-flight concurrency semaphores, weighted fair queueing, and short HTTP timeouts"
+      ],
+      "commonOmissions": [
+        "Explaining how backlog drains once the merchant recovers without triggering a self-inflicted DDoS",
+        "Naming concrete metrics that prove healthy destinations still meet the 10-second target"
+      ],
+      "minimumEvidence": "Submitted deep-dive checkpoint after the constraint is revealed explaining isolation, backlog/dead-letter policy, and observability.",
+      "followUpFocus": "Tie the board adaptation directly to how healthy merchants stay under 10 seconds when one endpoint takes 15 seconds."
+    },
+    {
+      "id": "communication_tradeoffs",
+      "title": "Communication and trade-offs",
+      "weight": 15,
+      "stages": ["wrap_debrief"],
+      "anchors": {
+        "1": "Gives no trade-off reasoning or insists the chosen design has no meaningful downsides.",
+        "2": "Lists generic pros/cons detached from the actual architecture drawn.",
+        "3": "Summarizes the main decision, identifies one real downside and names a reasonable alternative.",
+        "4": "Connects the trade-off to concrete operational cost, complexity, or tenant fairness, and explains what trigger would warrant switching to the alternative."
+      },
+      "alternateApproaches": [
+        "Comparing broker-backed lane isolation vs. relational-queue scheduling by operational footprint",
+        "Comparing short HTTP timeouts with fast retry vs. long timeouts with per-tenant bulkheads"
+      ],
+      "commonOmissions": [
+        "Naming a concrete downside of the chosen isolation/storage strategy",
+        "Articulating a genuinely defensible alternative"
+      ],
+      "minimumEvidence": "Wrap-up checkpoint or an earlier explicit trade-off discussion.",
+      "followUpFocus": "Ask what downside they knowingly accepted and what simpler or different design they considered."
+    }
+  ],
+  "nextPracticeSlugs": ["url-shortener", "media-thumbnails"]
+}

@@ -331,3 +331,17 @@ func TestStreamRetryAfterBoundAndMidStreamFailureCodes(t *testing.T) {
 		t.Fatalf("expected AI_CREDITS_EXHAUSTED with creditsResetAt in SSE failed frame, got: %s", respBody)
 	}
 }
+
+func TestCapabilitiesReportWorkflowProviders(t *testing.T) {
+	cfg := config.AIConfig{
+		Enabled: true, NibEnabled: true, PlaygroundEnabled: true,
+		Canvas: config.AIWorkflowConfig{Provider: config.AIProviderGroq},
+	}
+	svc := application.NewService(cfg, 10, stubGen{}, stubStore{}, stubLimiter{})
+	rec := httptest.NewRecorder()
+	NewHandler(svc).capabilities(rec, httptest.NewRequest(http.MethodGet, "/ai/capabilities", nil))
+	body := rec.Body.String()
+	if !strings.Contains(body, `"aiProvider":"groq"`) || !strings.Contains(body, `"playgroundProvider":"openrouter"`) {
+		t.Fatalf("unexpected provider capabilities: %s", body)
+	}
+}

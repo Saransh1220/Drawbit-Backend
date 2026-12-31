@@ -1,0 +1,264 @@
+{
+  "slug": "flash-sale-holds",
+  "version": 1,
+  "policyVersion": 1,
+  "rubricVersion": 1,
+  "published": true,
+  "lifecycleStatus": "published",
+  "sortOrder": 6,
+  "title": "Inventory holds for a flash sale",
+  "difficulty": "intermediate",
+  "estimatedMinutes": 45,
+  "topics": ["reliability", "storage"],
+  "summary": "Design high-contention seat/item holds with expiration, zero overselling, idempotent checkout, and late payment callback handling.",
+  "brief": "An e-commerce and events platform runs flash drops where 100,000 shoppers compete for 5,000 identical or numbered seats at once. Selecting an item holds it for 5 minutes while the shopper pays. Design reservation holds, expiry, checkout, and payment confirmation without ever overselling.",
+  "startingInstructions": "Separate waiting-room traffic shedding from transactional inventory correctness. Make the source of truth for ownership unambiguous.",
+  "candidateGoals": [
+    "Prevent double-booking/overselling under extreme concurrent contention",
+    "Expire abandoned holds automatically and return inventory reliably",
+    "Make checkout and payment confirmation strictly idempotent",
+    "Handle late payment callbacks arriving after a hold already expired"
+  ],
+  "stages": [
+    {
+      "id": "brief_clarify",
+      "title": "Brief & clarify",
+      "goal": "Confirm inventory model, hold TTL, contention spike, oversell tolerance, and payment flow.",
+      "prompt": "Ask clarifying questions about numbered seats vs. SKU counts, hold duration, traffic spike, and refund/oversell policy.",
+      "skipAllowed": true,
+      "checklist": [
+        "Confirm strict zero-oversell invariant",
+        "Confirm hold duration (e.g., 5 min) and payment provider flow",
+        "Confirm read browsing load vs. hot-item hold attempts",
+        "Clarify numbered seats vs. fungible SKU counts"
+      ],
+      "starterQuestions": [
+        "Are items individually numbered seats or fungible SKU quantities?",
+        "How long is a hold valid, and can shoppers extend it?",
+        "What peak concurrent requests hit the exact same event at drop time?"
+      ],
+      "exampleFormat": {
+        "label": "Example checkpoint structure",
+        "lines": [
+          "Invariant: zero oversell (strictly atomic assignment)",
+          "Contention: [100k shoppers -> 5k seats, 5-min hold]",
+          "Payment: external async callback / webhook confirm"
+        ]
+      },
+      "tip": "Always distinguish browsing availability (slightly stale OK) from reserving inventory (strictly consistent)."
+    },
+    {
+      "id": "interfaces_data",
+      "title": "Interfaces & data",
+      "goal": "Define hold, release, checkout, and payment webhook contracts with invariants.",
+      "prompt": "Specify the APIs, inventory/hold/order state machine, idempotency keys, and concurrency guard (row lock, optimistic version, or conditional update).",
+      "skipAllowed": true,
+      "checklist": [
+        "Require idempotencyKey on hold and checkout mutations",
+        "Model explicit state transitions (AVAILABLE -> HELD -> SOLD)",
+        "Include holdId, version/fence token, and expiresAt"
+      ],
+      "starterQuestions": [
+        "Should shoppers get one hold per item or multi-item atomic carts?"
+      ],
+      "exampleFormat": {
+        "label": "Example checkpoint structure",
+        "lines": [
+          "APIs: POST /holds, DELETE /holds/{id}, POST /orders, POST /payments/callback",
+          "SQL guard: UPDATE seat SET status='HELD', hold_id=$1, expires_at=$2 WHERE id=$3 AND (status='AVAILABLE' OR (status='HELD' AND expires_at < NOW()))"
+        ]
+      },
+      "tip": "Conditional atomic updates or SERIALIZABLE transactions keep ownership crystal clear without fragile app locks."
+    },
+    {
+      "id": "high_level_design",
+      "title": "High-level design",
+      "goal": "Draw waiting room/rate admission, read cache, hold/order service, DB, expiry sweeper, and payment webhook.",
+      "prompt": "Sketch shoppers, edge admission/queue, inventory API, transactional DB, cache for read browsing, expiry job, and payment provider callback.",
+      "skipAllowed": true,
+      "checklist": [
+        "Separate high-read availability browsing from transactional hold writes",
+        "Show single source of truth DB enforcing zero-oversell",
+        "Include automatic expiry sweeper / lease check",
+        "Show async payment webhook finalizing order"
+      ],
+      "starterQuestions": [
+        "Is a virtual waiting room needed before hitting the inventory DB?"
+      ],
+      "exampleFormat": {
+        "label": "Example checkpoint structure",
+        "lines": [
+          "Browse: Client -> CDN/Cache -> Availability view (1–2s stale OK)",
+          "Hold: Client -> Admission Queue -> Order/Hold API -> Transactional DB",
+          "Expiry: Conditional expires_at check + periodic sweeper"
+        ]
+      },
+      "tip": "Submitting your baseline triggers a late-payment-callback race constraint."
+    },
+    {
+      "id": "deep_dive",
+      "title": "Deep dive",
+      "goal": "Resolve a payment callback arriving after a hold expired and the item was reassigned.",
+      "prompt": "Adapt your design to handle the late payment callback cleanly without double-selling, losing money, or leaving stuck orders.",
+      "skipAllowed": true,
+      "checklist": [
+        "Enforce hold-ID + status fence on payment finalization (compare-and-swap)",
+        "Add a short checkout grace window OR deterministic auto-refund + compensation state",
+        "Make payment callback & refund triggers strictly idempotent via paymentId",
+        "Name reconciliation & oversell-detection alerts"
+      ],
+      "starterQuestions": [
+        "Should payment capture use authorize-then-capture or charge-then-refund?"
+      ],
+      "exampleFormat": {
+        "label": "Example checkpoint structure",
+        "lines": [
+          "Fence: confirm ONLY if seat.hold_id == callback.hold_id AND status == 'HELD'",
+          "On lost race: move payment to NEEDS_REFUND -> outbox refund worker -> notify user",
+          "Metrics: late-callback rate, refund queue age, double-sold invariant (must = 0)"
+        ]
+      },
+      "tip": "Two-phase auth-then-capture (or a small server grace buffer before release) drastically cuts forced refunds."
+    },
+    {
+      "id": "wrap_debrief",
+      "title": "Wrap & debrief",
+      "goal": "Summarize DB locking vs. Redis reservation trade-off and an alternative approach.",
+      "prompt": "Summarize the biggest concurrency trade-off in your design, one downside you accepted, and a viable alternative.",
+      "skipAllowed": false,
+      "checklist": [
+        "Compare strict DB atomicity vs. Redis-assisted holds",
+        "Name one downside (DB lock contention vs. dual-store sync risk)",
+        "Name one viable alternative"
+      ],
+      "starterQuestions": [
+        "When would a Redis pre-gate in front of Postgres hurt correctness?"
+      ],
+      "exampleFormat": {
+        "label": "Example checkpoint structure",
+        "lines": [
+          "Trade-off: Postgres conditional updates vs. Redis TTL leases",
+          "Downside: hotter DB rows at peak without virtual queue shedding",
+          "Alternative: Redis admission gate + DB source-of-truth commit"
+        ]
+      },
+      "tip": "Submit this final checkpoint, then click Finish to receive your debrief."
+    }
+  ],
+  "facts": [
+    { "id": "fs_volume", "category": "volume", "topics": ["volume", "traffic", "users", "seats", "scale", "burst"], "canonicalAnswer": "100,000 shoppers arrive in the first 60 seconds for 5,000 seats (up to 10,000 hold attempts/sec).", "relatedStage": "brief_clarify", "disclosurePolicy": "on_request" },
+    { "id": "fs_invariant", "category": "consistency", "topics": ["oversell", "double", "duplicate", "booking", "lock", "atomic"], "canonicalAnswer": "Zero overselling is mandatory. Two shoppers can never confirm ownership of the same seat.", "relatedStage": "brief_clarify", "disclosurePolicy": "on_request" },
+    { "id": "fs_ttl", "category": "timing", "topics": ["ttl", "expire", "hold", "duration", "minutes", "timeout"], "canonicalAnswer": "Each hold lasts 5 minutes. Abandoned holds must return to the available pool automatically.", "relatedStage": "brief_clarify", "disclosurePolicy": "on_request" },
+    { "id": "fs_payment", "category": "payments", "topics": ["payment", "callback", "webhook", "stripe", "refund", "capture"], "canonicalAnswer": "Payments confirm via an external asynchronous callback that can be duplicated or delayed by several minutes.", "relatedStage": "interfaces_data", "disclosurePolicy": "on_request" },
+    { "id": "fs_scope", "category": "scope", "topics": ["recommendations", "reviews", "search", "pricing", "dynamic"], "canonicalAnswer": "Dynamic pricing, seat-map rendering UI, and secondary resale marketplaces are out of scope.", "relatedStage": "brief_clarify", "disclosurePolicy": "out_of_scope" }
+  ],
+  "constraints": [
+    {
+      "id": "late_payment_after_reassign",
+      "eligibleAfterStage": "high_level_design",
+      "title": "Payment callback arrives after hold expired and seat was reassigned",
+      "displayText": "Shopper A's 5-minute hold expired at 10:05:00 while their bank stalled. Seat 12A was released and held by Shopper B at 10:05:08. At 10:05:19, the payment provider delivers a 'paid' callback for Shopper A.",
+      "expectedReasoning": "Reject confirming Seat 12A for Shopper A using an atomic holdId/state fence in the DB. Transition Shopper A's order into a compensation state (`PAYMENT_RECEIVED_NO_INVENTORY` -> durable outbox auto-refund + user notification + optional waitlist). Discuss auth-then-capture or short grace window to reduce occurrences, and idempotent paymentId handling so duplicate callbacks never refund twice.",
+      "scoringAnchors": [
+        "Protects Shopper B's valid hold via atomic holdId/state predicate",
+        "Records late payment durably and triggers idempotent auto-refund + customer notice",
+        "Prevents duplicate webhook replays from double-charging or double-refunding",
+        "Names compensation metrics (late-callback count, refund age, zero-oversell audit)"
+      ]
+    }
+  ],
+  "hints": {
+    "brief_clarify": [
+      { "id": "fs_bc_1", "order": 1, "text": "Confirm whether overselling is strictly forbidden and how long holds last." },
+      { "id": "fs_bc_2", "order": 2, "text": "Ask how payment confirmation arrives (sync vs. delayed async callback)." }
+    ],
+    "interfaces_data": [
+      { "id": "fs_id_1", "order": 1, "text": "Make the DB check `status = 'AVAILABLE' OR expires_at < NOW()` inside one atomic statement." },
+      { "id": "fs_id_2", "order": 2, "text": "Store `hold_id` on the seat row so a stale callback can never overwrite a new shopper's hold." }
+    ],
+    "high_level_design": [
+      { "id": "fs_hld_1", "order": 1, "text": "Put a waiting room or admission shedder in front of the inventory DB to survive 100k concurrent hits." },
+      { "id": "fs_hld_2", "order": 2, "text": "Don't rely only on a background sweeper—treat expired rows as available in the hold predicate itself." }
+    ],
+    "deep_dive": [
+      { "id": "fs_dd_1", "order": 1, "text": "Compare auth-then-capture (cancel auth if expired) vs. charge-then-refund compensation." },
+      { "id": "fs_dd_2", "order": 2, "text": "Make the refund job idempotent by `paymentId` using a transactional outbox." }
+    ],
+    "wrap_debrief": [
+      { "id": "fs_wd_1", "order": 1, "text": "Compare single transactional DB truth vs. Redis TTL locks (and split-brain risk)." }
+    ]
+  },
+  "rubric": [
+    {
+      "id": "framing_priorities",
+      "title": "Framing and priorities",
+      "weight": 20,
+      "stages": ["brief_clarify"],
+      "anchors": {
+        "1": "Accepts overselling or skips hold expiration semantics.",
+        "2": "Identifies concurrency spike without quantifying contention or payment flow.",
+        "3": "States zero-oversell invariant, hold TTL, contention load, and async payment confirmation.",
+        "4": "Separates read-availability SLO from transactional write consistency cleanly."
+      },
+      "alternateApproaches": ["Fungible SKU counter vs. individually locked numbered seat rows"],
+      "commonOmissions": ["Async delayed payment callbacks", "Traffic shedding / waiting room"],
+      "minimumEvidence": "Clarified invariant, TTL, contention, and payment behavior.",
+      "followUpFocus": "Confirm zero-oversell under concurrent requests."
+    },
+    {
+      "id": "concurrency_data_model",
+      "title": "Concurrency control and state model",
+      "weight": 30,
+      "stages": ["interfaces_data", "high_level_design"],
+      "anchors": {
+        "1": "Check-then-set in app memory or unguarded SQL causing double-booking.",
+        "2": "Uses locking buzzwords without showing the atomic predicate or expiry handling.",
+        "3": "Uses atomic DB conditional update/locking, explicit state machine, idempotency keys, and load shedding.",
+        "4": "Pairs inline expiry checks with sweeper, read-cache separation, and clean virtual-queue admission."
+      },
+      "alternateApproaches": [
+        "Postgres `SELECT ... FOR UPDATE SKIP LOCKED` / conditional UPDATE",
+        "Redis Lua reservation gate backed by authoritative relational commit"
+      ],
+      "commonOmissions": ["Sweeper delay leaving expired seats stuck", "Read-vs-write DB isolation"],
+      "minimumEvidence": "Atomic hold SQL/mechanism, schema, and drawn flash-sale pipeline.",
+      "followUpFocus": "Ask what happens if two hold requests hit seat 12A simultaneously."
+    },
+    {
+      "id": "late_callback_recovery",
+      "title": "Late payment callback and recovery",
+      "weight": 35,
+      "stages": ["deep_dive"],
+      "anchors": {
+        "1": "Overwrites Shopper B's seat or silently drops Shopper A's payment.",
+        "2": "Mentions refunding casually without a fence check or durable idempotent workflow.",
+        "3": "Guards finalization with holdId fence, triggers durable idempotent refund + user notice, and names metrics.",
+        "4": "Adds auth-then-capture or grace buffer, reconciliation ledger, and zero-oversell audit alerts."
+      },
+      "alternateApproaches": [
+        "Auth-then-capture payment flow avoiding unnecessary charges",
+        "Charge-then-compensate via transactional outbox auto-refund"
+      ],
+      "commonOmissions": ["Idempotent refund key on retried webhooks", "Reconciliation audit job"],
+      "minimumEvidence": "Constraint response protecting Shopper B and compensating Shopper A.",
+      "followUpFocus": "Trace what happens if the refund callback itself arrives twice."
+    },
+    {
+      "id": "communication_tradeoffs",
+      "title": "Communication and trade-offs",
+      "weight": 15,
+      "stages": ["wrap_debrief"],
+      "anchors": {
+        "1": "No clear trade-off stated.",
+        "2": "Generic lock comparisons unrelated to diagram.",
+        "3": "Names main trade-off, accepted downside, and reasonable alternative.",
+        "4": "Connects throughput vs. UX fairness (waiting room vs. direct contention)."
+      },
+      "alternateApproaches": ["Optimistic locking (version column) vs. pessimistic row locks"],
+      "commonOmissions": ["Customer UX cost of abrupt expiration mid-3DS check"],
+      "minimumEvidence": "Wrap-up trade-off, downside, and alternative.",
+      "followUpFocus": "Ask how grace period affects sellout speed."
+    }
+  ],
+  "nextPracticeSlugs": ["webhook-delivery", "job-scheduler"]
+}

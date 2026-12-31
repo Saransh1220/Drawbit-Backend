@@ -1,0 +1,120 @@
+{
+  "cache@1": {
+    "in": ["in"],
+    "out": ["hit", "miss", "error"],
+    "params": [
+      {"key": "capacity"},
+      {"key": "ttlMs", "min": 100, "max": 3600000},
+      {"key": "evictionPolicy", "options": ["lru", "fifo"]},
+      {"key": "populateOnMiss"},
+      {"key": "lookupLatencyMs"}
+    ]
+  },
+  "database@1": {
+    "in": ["in"],
+    "out": ["out", "error"],
+    "params": [
+      {"key": "poolSize"},
+      {"key": "rateQuotaPerSec"},
+      {"key": "queueCapacity"},
+      {"key": "overloadPolicy", "options": ["reject", "drop"]},
+      {"key": "readLatencyMs"},
+      {"key": "writeLatencyMs"},
+      {"key": "timeoutMs"},
+      {"key": "readReplicas"},
+      {"key": "readReplicaLagMs"},
+      {"key": "readDuringPrimaryOutage", "options": ["fail", "serve_stale"]}
+    ]
+  },
+  "decision@1": {
+    "in": ["in"],
+    "out": ["true", "false"],
+    "params": [
+      {"key": "mode", "options": ["class_match", "weight"]},
+      {"key": "matchClass", "options": ["default", "read", "write", "payment", "upload"]},
+      {"key": "trueWeight"},
+      {"key": "delayMs"}
+    ]
+  },
+  "external@1": {
+    "in": ["in"],
+    "out": ["out", "error"],
+    "params": [
+      {"key": "baselineLatencyMs"},
+      {"key": "errorRate"},
+      {"key": "timeoutMs"},
+      {"key": "quotaPerSecond"}
+    ]
+  },
+  "queue@1": {
+    "in": ["in"],
+    "out": ["out", "dead_letter"],
+    "params": [
+      {"key": "capacity"},
+      {"key": "fullPolicy", "options": ["reject", "drop"]},
+      {"key": "ackTimeoutMs"},
+      {"key": "maxDeliveries"},
+      {"key": "maxInFlightLeases"}
+    ]
+  },
+  "router@1": {
+    "in": ["in"],
+    "out": ["out", "error"],
+    "params": [
+      {"key": "strategy", "options": ["round_robin", "weighted", "route_label"]},
+      {"key": "noHealthyPolicy", "options": ["reject", "drop", "fallback_first"]}
+    ]
+  },
+  "server@1": {
+    "in": ["in"],
+    "out": ["out", "error"],
+    "params": [
+      {"key": "replicas"},
+      {"key": "concurrencyPerReplica"},
+      {"key": "serviceTimeMs"},
+      {"key": "queueCapacity"},
+      {"key": "overloadPolicy", "options": ["reject", "drop"]},
+      {"key": "quotaPerSecond"},
+      {"key": "timeoutMs"},
+      {"key": "errorRate"}
+    ]
+  },
+  "sink@1": {
+    "in": ["in"],
+    "out": [],
+    "params": [
+      {"key": "outcome", "options": ["succeeded", "failed", "timed_out", "rejected", "dropped", "exhausted"]}
+    ]
+  },
+  "worker@1": {
+    "in": ["in"],
+    "out": ["out", "dead_letter"],
+    "params": [
+      {"key": "replicas"},
+      {"key": "concurrency"},
+      {"key": "processingDelayMs"},
+      {"key": "errorRate"},
+      {"key": "retryDelayMs"},
+      {"key": "backoffMultiplier"},
+      {"key": "jitterRatio"},
+      {"key": "maxAttempts"},
+      {"key": "idempotent"},
+      {"key": "scaleDownDrain"}
+    ]
+  },
+  "workload_source@1": {
+    "in": [],
+    "out": ["out"],
+    "params": [
+      {"key": "mode", "options": ["fixed", "burst", "ramp"]},
+      {"key": "ratePerSec"},
+      {"key": "rampEndRatePerSec"},
+      {"key": "burstSize"},
+      {"key": "burstIntervalMs"},
+      {"key": "durationMs"},
+      {"key": "payloadSizeClass", "options": ["small", "medium", "large"]},
+      {"key": "requestClass", "options": ["default", "read", "write", "payment", "upload"]},
+      {"key": "keySpaceSize"}
+    ]
+  }
+}

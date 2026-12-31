@@ -9,9 +9,10 @@ import (
 type Mode string
 
 const (
-	ModeDiagram  Mode = "diagram"
-	ModeSketch   Mode = "sketch"
-	ModeNodeDocs Mode = "node_docs"
+	ModeDiagram   Mode = "diagram"
+	ModeSketch    Mode = "sketch"
+	ModeNodeDocs  Mode = "node_docs"
+	ModeInterview Mode = "interview"
 )
 
 type Theme string
@@ -74,45 +75,47 @@ type EdgeInput struct {
 }
 
 type GenerateRequest struct {
-	SelectionEdit     bool             `json:"selectionEdit,omitempty"`
-	DetailedNote      bool             `json:"detailedNote,omitempty"`
-	NibVersion        int              `json:"nibVersion,omitempty"`
-	NibScope          string           `json:"nibScope,omitempty"`
-	NibIntent         string           `json:"nibIntent,omitempty"`
-	CanvasID          string           `json:"canvasId,omitempty"`
-	NibContext        *NibContextMeta  `json:"nibContext,omitempty"`
-	NibNotes          []NibNoteInput   `json:"nibNotes,omitempty"`
-	NibAvailableNotes []NibNoteMeta    `json:"nibAvailableNotes,omitempty"`
-	NibHistory        []NibHistoryTurn `json:"nibHistory,omitempty"`
-	RequestID         string           `json:"requestId"`
-	Mode              Mode             `json:"mode"`
-	Prompt            string           `json:"prompt,omitempty"`
-	Theme             Theme            `json:"theme,omitempty"`
-	Context           *ContextSummary  `json:"context,omitempty"`
-	SelectedNodeIDs   []string         `json:"selectedNodeIds,omitempty"`
-	Nodes             []NodeInput      `json:"nodes,omitempty"`
-	Edges             []EdgeInput      `json:"edges,omitempty"`
+	SelectionEdit     bool                   `json:"selectionEdit,omitempty"`
+	DetailedNote      bool                   `json:"detailedNote,omitempty"`
+	NibVersion        int                    `json:"nibVersion,omitempty"`
+	NibScope          string                 `json:"nibScope,omitempty"`
+	NibIntent         string                 `json:"nibIntent,omitempty"`
+	PlaygroundEdit    *PlaygroundEditContext `json:"playgroundEdit,omitempty"`
+	CanvasID          string                 `json:"canvasId,omitempty"`
+	NibContext        *NibContextMeta        `json:"nibContext,omitempty"`
+	NibNotes          []NibNoteInput         `json:"nibNotes,omitempty"`
+	NibAvailableNotes []NibNoteMeta          `json:"nibAvailableNotes,omitempty"`
+	NibHistory        []NibHistoryTurn       `json:"nibHistory,omitempty"`
+	RequestID         string                 `json:"requestId"`
+	Mode              Mode                   `json:"mode"`
+	Prompt            string                 `json:"prompt,omitempty"`
+	Theme             Theme                  `json:"theme,omitempty"`
+	Context           *ContextSummary        `json:"context,omitempty"`
+	SelectedNodeIDs   []string               `json:"selectedNodeIds,omitempty"`
+	Nodes             []NodeInput            `json:"nodes,omitempty"`
+	Edges             []EdgeInput            `json:"edges,omitempty"`
 }
 
 // Fingerprint computes a canonical SHA-256 digest of the validated request input
 // so duplicate request IDs can distinguish safe retries from conflicting bodies.
 func (r GenerateRequest) Fingerprint() [32]byte {
 	type canonical struct {
-		Mode              Mode             `json:"mode"`
-		Prompt            string           `json:"prompt"`
-		Theme             Theme            `json:"theme"`
-		Context           *ContextSummary  `json:"context,omitempty"`
-		SelectedNodeIDs   []string         `json:"selectedNodeIds,omitempty"`
-		Nodes             []NodeInput      `json:"nodes,omitempty"`
-		Edges             []EdgeInput      `json:"edges,omitempty"`
-		NibVersion        int              `json:"nibVersion,omitempty"`
-		NibScope          string           `json:"nibScope,omitempty"`
-		NibIntent         string           `json:"nibIntent,omitempty"`
-		CanvasID          string           `json:"canvasId,omitempty"`
-		NibContext        *NibContextMeta  `json:"nibContext,omitempty"`
-		NibNotes          []NibNoteInput   `json:"nibNotes,omitempty"`
-		NibAvailableNotes []NibNoteMeta    `json:"nibAvailableNotes,omitempty"`
-		NibHistory        []NibHistoryTurn `json:"nibHistory,omitempty"`
+		Mode              Mode                   `json:"mode"`
+		Prompt            string                 `json:"prompt"`
+		Theme             Theme                  `json:"theme"`
+		Context           *ContextSummary        `json:"context,omitempty"`
+		SelectedNodeIDs   []string               `json:"selectedNodeIds,omitempty"`
+		Nodes             []NodeInput            `json:"nodes,omitempty"`
+		Edges             []EdgeInput            `json:"edges,omitempty"`
+		NibVersion        int                    `json:"nibVersion,omitempty"`
+		NibScope          string                 `json:"nibScope,omitempty"`
+		NibIntent         string                 `json:"nibIntent,omitempty"`
+		PlaygroundEdit    *PlaygroundEditContext `json:"playgroundEdit,omitempty"`
+		CanvasID          string                 `json:"canvasId,omitempty"`
+		NibContext        *NibContextMeta        `json:"nibContext,omitempty"`
+		NibNotes          []NibNoteInput         `json:"nibNotes,omitempty"`
+		NibAvailableNotes []NibNoteMeta          `json:"nibAvailableNotes,omitempty"`
+		NibHistory        []NibHistoryTurn       `json:"nibHistory,omitempty"`
 	}
 	payload, _ := json.Marshal(canonical{
 		Mode:              r.Mode,
@@ -125,6 +128,7 @@ func (r GenerateRequest) Fingerprint() [32]byte {
 		NibVersion:        r.NibVersion,
 		NibScope:          r.NibScope,
 		NibIntent:         r.NibIntent,
+		PlaygroundEdit:    r.PlaygroundEdit,
 		CanvasID:          r.CanvasID,
 		NibContext:        r.NibContext,
 		NibNotes:          r.NibNotes,
@@ -238,17 +242,29 @@ type ProviderStreamEvent struct {
 	ToolName  string
 }
 
+// ProviderMessage represents a role-scoped chat message for multi-round tool conversations.
+type ProviderMessage struct {
+	Role       string     `json:"role"` // "system" | "user" | "assistant" | "tool"
+	Content    string     `json:"content"`
+	ToolCalls  []ToolCall `json:"toolCalls,omitempty"`
+	ToolCallID string     `json:"toolCallId,omitempty"`
+}
+
 // ProviderRequest is passed to a Generator adapter (OpenRouter/Groq or fake in tests).
 type ProviderRequest struct {
-	PlainText    bool
-	Mode         Mode
-	SystemPrompt string
-	UserPrompt   string
-	MaxTokens    int
-	SchemaName   string
-	JSONSchema   map[string]any
-	Tools        []ToolDef
-	ToolChoice   string
+	Provider       string
+	Model          string
+	PlainText      bool
+	Mode           Mode
+	SystemPrompt   string
+	UserPrompt     string
+	Messages       []ProviderMessage
+	MaxTokens      int
+	SchemaName     string
+	JSONSchema     map[string]any
+	Tools          []ToolDef
+	ToolChoice     string
+	ForcedToolName string
 }
 
 type ProviderResponse struct {

@@ -194,6 +194,7 @@ func HasNibOnlyFields(req GenerateRequest) bool {
 		req.NibScope != "" ||
 		req.NibIntent != "" ||
 		req.NibContext != nil ||
+		req.PlaygroundEdit != nil ||
 		len(req.NibHistory) > 0 ||
 		len(req.NibNotes) > 0 ||
 		len(req.NibAvailableNotes) > 0 ||
@@ -220,6 +221,11 @@ func validateNibRequest(req GenerateRequest) (GenerateRequest, error) {
 		return GenerateRequest{}, ErrInvalidRequest("canvasId exceeds the maximum length.")
 	}
 	req.CanvasID = strings.TrimSpace(req.CanvasID)
+	if req.PlaygroundEdit != nil {
+		if err := validatePlaygroundEdit(req); err != nil {
+			return GenerateRequest{}, err
+		}
+	}
 
 	if len(req.Nodes) > MaxContextNodes {
 		return GenerateRequest{}, ErrInvalidRequest("nodes must contain at most 75 items.")

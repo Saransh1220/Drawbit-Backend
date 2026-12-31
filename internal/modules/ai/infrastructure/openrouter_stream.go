@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"encoding/json"
 	"io"
+	"net/http"
 	"strings"
 
 	"github.com/drawbit/backend/internal/modules/ai/domain"
@@ -11,6 +12,46 @@ import (
 
 func invalidStreamOutput(reason, message string) error {
 	return &domain.ProviderError{AppErr: domain.ErrProviderInvalidOutput(message), Reason: reason}
+}
+
+func classifyStreamErrorFrame(rawError json.RawMessage) error {
+	var meta struct {
+		StatusCode int `json:"status_code"`
+		Code       any `json:"code"`
+	}
+	_ = json.Unmarshal(rawError, &meta)
+	statusCode := meta.StatusCode
+	if statusCode <= 0 {
+		if num, ok := meta.Code.(float64); ok && num >= 100 && num <= 599 {
+			statusCode = int(num)
+		}
+	}
+	wrapped, err := json.Marshal(struct {
+		Error json.RawMessage `json:"error"`
+	}{Error: rawError})
+	if err != nil {
+		return &domain.ProviderError{AppErr: domain.ErrProviderError(), StatusCode: statusCode, Reason: "upstream_error_frame"}
+	}
+	reason := classifyUpstreamErrorReason(statusCode, wrapped)
+	if statusCode == 0 {
+		if strings.HasPrefix(reason, "http_0_") {
+			reason = "upstream_error_frame_" + strings.TrimPrefix(reason, "http_0_")
+		} else {
+			reason = "upstream_error_frame"
+		}
+	}
+	switch statusCode {
+	case http.StatusTooManyRequests:
+		return &domain.ProviderError{
+			AppErr:     domain.ErrRateLimited(domain.CodeProviderQuota, "AI provider quota reached. Please try again shortly."),
+			StatusCode: statusCode,
+			Reason:     reason,
+		}
+	case http.StatusRequestTimeout, http.StatusGatewayTimeout:
+		return &domain.ProviderError{AppErr: domain.ErrTimeout(), StatusCode: statusCode, Reason: reason}
+	default:
+		return &domain.ProviderError{AppErr: domain.ErrProviderError(), StatusCode: statusCode, Reason: reason}
+	}
 }
 
 type toolCallBuilder struct {
@@ -102,7 +143,7 @@ func readChatStream(body io.Reader, emit func(domain.ProviderStreamEvent) error)
 			return domain.ProviderResponse{}, invalidStreamOutput("invalid_frame", "The AI provider returned an unreadable stream. Try again.")
 		}
 		if len(chunk.Error) > 0 && string(chunk.Error) != "null" {
-			return domain.ProviderResponse{}, &domain.ProviderError{AppErr: domain.ErrProviderError(), Reason: "upstream_error_frame"}
+			return domain.ProviderResponse{}, classifyStreamErrorFrame(chunk.Error)
 		}
 		if len(chunk.Choices) == 0 {
 			continue

@@ -103,11 +103,22 @@ func (s *Service) PlaygroundEnabled() bool {
 	return s.NibEnabled() && s.cfg.PlaygroundEnabled
 }
 
+func (s *Service) InterviewEnabled() bool {
+	return s.Enabled() && s.cfg.InterviewEnabled
+}
+
 func (s *Service) ProviderName() string {
 	if !s.Enabled() {
 		return ""
 	}
-	return s.cfg.EffectiveProvider()
+	return s.cfg.ResolveWorkflow(s.cfg.Canvas).Provider
+}
+
+func (s *Service) PlaygroundProviderName() string {
+	if !s.PlaygroundEnabled() {
+		return ""
+	}
+	return s.cfg.ResolveWorkflow(s.cfg.Playground).Provider
 }
 
 func (s *Service) Generate(ctx context.Context, userID string, rawReq domain.GenerateRequest) (GenerateOutcome, error) {
@@ -140,32 +151,12 @@ func (s *Service) generate(ctx context.Context, userID string, rawReq domain.Gen
 	}
 	req, err := domain.ValidateRequest(rawReq)
 	if err != nil {
-		s.logOutcome(rawReq.RequestID, rawReq.Mode, started, "invalid_request", 400, false, false)
+		s.logOutcome(rawReq.RequestID, rawReq, started, "invalid_request", 400, false, false, nil)
 		return GenerateOutcome{}, err
 	}
 
-	requestDeadline := s.cfg.RequestDeadline
-	providerTimeout := s.cfg.ProviderTimeout
-	if providerTimeout <= 0 {
-		providerTimeout = 19 * time.Second
-	}
-	if rawReq.DetailedNote {
-		if requestDeadline < 42*time.Second {
-			requestDeadline = 42 * time.Second
-		}
-		if providerTimeout < 35*time.Second {
-			providerTimeout = 35 * time.Second
-		}
-	}
-	if rawReq.Mode == domain.ModeNib {
-		if requestDeadline < 48*time.Second {
-			requestDeadline = 48 * time.Second
-		}
-		if providerTimeout < 40*time.Second {
-			providerTimeout = 40 * time.Second
-		}
-	}
-	deadlineCtx, cancelDeadline := context.WithTimeout(ctx, requestDeadline)
+	workflow := s.generationWorkflow(req)
+	deadlineCtx, cancelDeadline := context.WithTimeout(ctx, workflow.deadline)
 	defer cancelDeadline()
 
 	streamer, streamSupported := s.generator.(streamingGenerator)
@@ -191,7 +182,7 @@ func (s *Service) generate(ctx context.Context, userID string, rawReq domain.Gen
 	}
 	admission, err := s.store.Admit(deadlineCtx, userID, req, fp, s.monthly, s.now())
 	if err != nil {
-		s.logOutcome(req.RequestID, req.Mode, started, errorCode(err), errorStatus(err), false, false)
+		s.logOutcome(req.RequestID, req, started, errorCode(err), errorStatus(err), false, false, nil)
 		return GenerateOutcome{}, err
 	}
 
@@ -200,7 +191,7 @@ func (s *Service) generate(ctx context.Context, userID string, rawReq domain.Gen
 		resp.CreditsRemaining = admission.Credits.Remaining
 		resp.CreditsLimit = admission.Credits.Limit
 		resp.CreditsResetAt = creditResetPtr(admission.Credits.ResetAt)
-		s.logOutcome(req.RequestID, req.Mode, started, "replay", http.StatusOK, false, true)
+		s.logOutcome(req.RequestID, req, started, "replay", http.StatusOK, false, true, nil)
 		return GenerateOutcome{Response: resp, Replay: true}, nil
 	}
 
@@ -208,7 +199,7 @@ func (s *Service) generate(ctx context.Context, userID string, rawReq domain.Gen
 	if err != nil {
 		s.failBestEffort(userID, req.RequestID, errorCode(err))
 		rateLimited := errorStatus(err) == http.StatusTooManyRequests
-		s.logOutcome(req.RequestID, req.Mode, started, errorCode(err), errorStatus(err), rateLimited, false)
+		s.logOutcome(req.RequestID, req, started, errorCode(err), errorStatus(err), rateLimited, false, nil)
 		return GenerateOutcome{RetryAfter: retryAfter}, err
 	}
 	defer release()
@@ -216,14 +207,16 @@ func (s *Service) generate(ctx context.Context, userID string, rawReq domain.Gen
 	systemPrompt, userPrompt := buildPrompts(req)
 	schemaName, jsonSchema := schemaForMode(req.Mode)
 
-	providerCtx, cancelProvider := context.WithTimeout(deadlineCtx, providerTimeout)
+	providerCtx, cancelProvider := context.WithTimeout(deadlineCtx, workflow.Timeout)
 	defer cancelProvider()
 
 	providerRequest := domain.ProviderRequest{
 		Mode:         req.Mode,
+		Provider:     workflow.Provider,
+		Model:        workflow.Model,
 		SystemPrompt: systemPrompt,
 		UserPrompt:   userPrompt,
-		MaxTokens:    s.maxTokensForMode(req.Mode),
+		MaxTokens:    workflow.MaxTokens,
 		SchemaName:   schemaName,
 		JSONSchema:   jsonSchema,
 	}
@@ -245,7 +238,7 @@ func (s *Service) generate(ctx context.Context, userID string, rawReq domain.Gen
 			s.logger.Info("ai_stream_provider_failure", "request_id", req.RequestID, "reason", providerErr.Reason)
 		}
 		s.failBestEffort(userID, req.RequestID, errorCode(mappedErr))
-		s.logOutcome(req.RequestID, req.Mode, started, errorCode(mappedErr), errorStatus(mappedErr), errorStatus(mappedErr) == http.StatusTooManyRequests, false)
+		s.logOutcome(req.RequestID, req, started, errorCode(mappedErr), errorStatus(mappedErr), errorStatus(mappedErr) == http.StatusTooManyRequests, false, &workflow)
 		return GenerateOutcome{RetryAfter: retry}, mappedErr
 	}
 
@@ -276,7 +269,7 @@ func (s *Service) generate(ctx context.Context, userID string, rawReq domain.Gen
 	validated.MetadataOnly = emit != nil
 	if err != nil {
 		s.failBestEffort(userID, req.RequestID, errorCode(err))
-		s.logOutcome(req.RequestID, req.Mode, started, errorCode(err), errorStatus(err), false, false)
+		s.logOutcome(req.RequestID, req, started, errorCode(err), errorStatus(err), false, false, &workflow)
 		return GenerateOutcome{}, err
 	}
 
@@ -287,7 +280,7 @@ func (s *Service) generate(ctx context.Context, userID string, rawReq domain.Gen
 			finalErr = domain.NewError(http.StatusRequestTimeout, "AI_CANCELED", "The AI request was canceled.")
 		}
 		s.failBestEffort(userID, req.RequestID, errorCode(finalErr))
-		s.logOutcome(req.RequestID, req.Mode, started, errorCode(finalErr), errorStatus(finalErr), false, false)
+		s.logOutcome(req.RequestID, req, started, errorCode(finalErr), errorStatus(finalErr), false, false, &workflow)
 		return GenerateOutcome{}, finalErr
 	}
 
@@ -298,14 +291,14 @@ func (s *Service) generate(ctx context.Context, userID string, rawReq domain.Gen
 	credits, err := s.store.Complete(finalizeCtx, userID, req.RequestID, admission.AdmissionMonth, s.monthly, validated, s.now())
 	if err != nil {
 		s.failBestEffort(userID, req.RequestID, errorCode(err))
-		s.logOutcome(req.RequestID, req.Mode, started, errorCode(err), errorStatus(err), false, false)
+		s.logOutcome(req.RequestID, req, started, errorCode(err), errorStatus(err), false, false, &workflow)
 		return GenerateOutcome{}, err
 	}
 
 	validated.CreditsRemaining = credits.Remaining
 	validated.CreditsLimit = credits.Limit
 	validated.CreditsResetAt = creditResetPtr(credits.ResetAt)
-	s.logOutcome(req.RequestID, req.Mode, started, "completed", http.StatusOK, false, false, compStats)
+	s.logOutcome(req.RequestID, req, started, "completed", http.StatusOK, false, false, &workflow, compStats)
 	return GenerateOutcome{Response: validated}, nil
 }
 
@@ -325,14 +318,14 @@ func (s *Service) failBestEffort(userID, requestID, code string) {
 	}
 }
 
-func (s *Service) maxTokensForMode(mode domain.Mode) int {
+func (s *Service) maxTokensForMode(mode domain.Mode, provider string) int {
 	switch mode {
 	case domain.ModeSketch:
 		return s.cfg.MaxOutputTokensSketch
 	case domain.ModeNodeDocs:
 		return s.cfg.MaxOutputTokensNodeDocs
 	case domain.ModeNib:
-		if s.cfg.EffectiveProvider() == config.AIProviderGroq {
+		if provider == config.AIProviderGroq {
 			if s.cfg.MaxOutputTokensNodeDocs < 4096 {
 				return 4096
 			}
@@ -382,16 +375,19 @@ func errorStatus(err error) int {
 	return http.StatusInternalServerError
 }
 
-func (s *Service) logOutcome(requestID string, mode domain.Mode, started time.Time, outcome string, status int, rateLimited, replay bool, compStats ...ComponentResolutionStats) {
+func (s *Service) logOutcome(requestID string, req domain.GenerateRequest, started time.Time, outcome string, status int, rateLimited, replay bool, workflow *generationWorkflow, compStats ...ComponentResolutionStats) {
 	statusClass := fmt.Sprintf("%dxx", status/100)
 	attrs := []any{
 		"request_id", requestID,
-		"mode", string(mode),
+		"mode", string(req.Mode),
 		"elapsed_ms", time.Since(started).Milliseconds(),
 		"outcome", outcome,
 		"status_class", statusClass,
 		"rate_limited", rateLimited,
 		"replay", replay,
+	}
+	if workflow != nil {
+		attrs = append(attrs, "provider", workflow.Provider, "model", workflow.Model, "prompt_version", workflow.promptVersion)
 	}
 	if len(compStats) > 0 && compStats[0].RequestedCount > 0 {
 		attrs = append(attrs,

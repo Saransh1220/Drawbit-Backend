@@ -98,3 +98,26 @@ func TestAIConfigValidation(t *testing.T) {
 		t.Fatal("expected error when provider timeout >= request deadline")
 	}
 }
+
+func TestAIWorkflowOverrides(t *testing.T) {
+	t.Setenv("AI_PLAYGROUND_PROVIDER", "Groq")
+	t.Setenv("AI_PLAYGROUND_MODEL", "candidate-model")
+	t.Setenv("AI_PLAYGROUND_MAX_TOKENS", "2500")
+	t.Setenv("AI_PLAYGROUND_TIMEOUT", "35s")
+	defaults := AIConfig{OpenRouterModel: "default-model"}
+	settings := defaults.ResolveWorkflow(loadAIWorkflow("AI_PLAYGROUND"))
+	if settings.Provider != AIProviderGroq || settings.Model != "candidate-model" ||
+		settings.MaxTokens != 2500 || settings.Timeout.Seconds() != 35 {
+		t.Fatalf("unexpected Playground config: %+v", settings)
+	}
+	if err := defaults.validateWorkflow("AI_PLAYGROUND", settings); err == nil {
+		t.Fatal("Groq workflow must have its own provider credentials")
+	}
+	defaults.GroqAPIKey = "test"
+	if err := defaults.validateWorkflow("AI_PLAYGROUND", settings); err != nil {
+		t.Fatal(err)
+	}
+	if inherited := defaults.ResolveWorkflow(AIWorkflowConfig{}); inherited.Provider != AIProviderOpenRouter || inherited.Model != "default-model" {
+		t.Fatalf("unexpected inherited route: %+v", inherited)
+	}
+}

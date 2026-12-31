@@ -202,12 +202,13 @@ func TestPlaygroundM3ToolsValidation(t *testing.T) {
 	}
 
 	// Larger full-flow patches (>24, <=MaxPlaygroundOps) are allowed; >MaxPlaygroundOps is rejected.
+	revision := 1
 	ops30 := make([]PlaygroundPatchOp, 30)
 	for i := range ops30 {
 		seed := i + 1
 		ops30[i] = PlaygroundPatchOp{Op: "set_seed", Seed: &seed}
 	}
-	if _, err := validatePlaygroundPatch(ProposePlaygroundPatchArgs{BaseRevision: 1, Operations: ops30}); err != nil {
+	if _, err := validatePlaygroundPatch(ProposePlaygroundPatchArgs{BaseRevision: &revision, Operations: ops30}); err != nil {
 		t.Fatalf("expected 30-op patch to pass, got %v", err)
 	}
 	opsOver := make([]PlaygroundPatchOp, MaxPlaygroundOps+1)
@@ -215,7 +216,7 @@ func TestPlaygroundM3ToolsValidation(t *testing.T) {
 		seed := i + 1
 		opsOver[i] = PlaygroundPatchOp{Op: "set_seed", Seed: &seed}
 	}
-	if _, err := validatePlaygroundPatch(ProposePlaygroundPatchArgs{BaseRevision: 1, Operations: opsOver}); err == nil {
+	if _, err := validatePlaygroundPatch(ProposePlaygroundPatchArgs{BaseRevision: &revision, Operations: opsOver}); err == nil {
 		t.Fatalf("expected %d-op patch to be rejected", MaxPlaygroundOps+1)
 	}
 

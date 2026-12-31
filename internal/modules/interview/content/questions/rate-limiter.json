@@ -1,0 +1,323 @@
+{
+  "slug": "rate-limiter",
+  "version": 1,
+  "policyVersion": 1,
+  "rubricVersion": 1,
+  "published": true,
+  "lifecycleStatus": "published",
+  "sortOrder": 3,
+  "title": "API rate limiter for a developer gateway",
+  "difficulty": "foundations",
+  "estimatedMinutes": 35,
+  "topics": ["reliability", "fundamentals"],
+  "summary": "Protect multi-tenant APIs with accurate low-latency throttling, configurable limits, and graceful behavior when the limiter store degrades.",
+  "brief": "A SaaS platform exposes public REST APIs to thousands of developer tenants with different plan limits (e.g., 100 req/min on Free, 5,000 req/min on Enterprise). Design a distributed rate limiter at the API gateway that adds minimal latency and returns clear retry guidance.",
+  "startingInstructions": "Clarify placement (edge vs. gateway), accuracy vs. latency, and fail-open vs. fail-closed behavior before choosing an algorithm and store.",
+  "candidateGoals": [
+    "Choose and justify a rate-limiting algorithm (token bucket, sliding window, etc.)",
+    "Enforce atomic per-tenant counters across multiple gateway instances",
+    "Return standard HTTP 429 headers and support rule updates without restarts",
+    "Handle burst abuse and limiter-store latency/outages safely"
+  ],
+  "stages": [
+    {
+      "id": "brief_clarify",
+      "title": "Brief & clarify",
+      "goal": "Confirm scale, burst tolerance, accuracy, latency budget, and failure posture.",
+      "prompt": "Ask clarifying questions about throughput, burst handling, exact vs. approximate counting, and fail-open vs. fail-closed behavior.",
+      "skipAllowed": true,
+      "checklist": [
+        "Confirm peak RPS and number of distinct tenants/keys",
+        "Clarify whether short bursts should be allowed",
+        "Confirm latency overhead budget per request",
+        "Ask about fail-open vs. fail-closed when the shared store degrades"
+      ],
+      "starterQuestions": [
+        "What peak request rate and latency budget should the rate limiter target?",
+        "Should limits allow brief bursts, and is slight cross-region inaccuracy okay?",
+        "If the central counter store is unreachable, should we fail open or fail closed?"
+      ],
+      "exampleFormat": {
+        "label": "Example checkpoint structure",
+        "lines": [
+          "Scale: [RPS, tenant count, limit dimensions]",
+          "Budget: [< 2ms p99 overhead]",
+          "Failure policy: [fail open for availability vs. closed for billing protection]"
+        ]
+      },
+      "tip": "Always surface fail-open vs. fail-closed—it's a classic product-engineering trade-off."
+    },
+    {
+      "id": "interfaces_data",
+      "title": "Interfaces & data",
+      "goal": "Define key structure, algorithm state, rule config, and 429 response contract.",
+      "prompt": "Explain the algorithm you picked, the atomic state stored per key, rule lookup/distribution, and HTTP headers returned to callers.",
+      "skipAllowed": true,
+      "checklist": [
+        "Compare at least two algorithms (token bucket vs. fixed/sliding window)",
+        "Define composite key schema (tenantId + route + tier)",
+        "Ensure atomic check-and-decrement (e.g., Lua script / atomic op)",
+        "Include Retry-After / remaining headers on 429 responses"
+      ],
+      "starterQuestions": [
+        "Do limits apply per API key, per IP, or per endpoint group?"
+      ],
+      "exampleFormat": {
+        "label": "Example checkpoint structure",
+        "lines": [
+          "Algorithm: Token bucket (tokens, lastRefillMs) — handles bursts smoothly",
+          "Key: rl:{tenantId}:{routeGroup}",
+          "Headers: X-RateLimit-Remaining, X-RateLimit-Reset, Retry-After"
+        ]
+      },
+      "tip": "Separate rule storage (rarely changes) from counter storage (hot path)."
+    },
+    {
+      "id": "high_level_design",
+      "title": "High-level design",
+      "goal": "Draw gateway middleware, local rule cache, shared atomic counter store, and rule service.",
+      "prompt": "Sketch requests flowing from clients through gateway instances to the limiter store and upstream APIs. Show how limit rules refresh.",
+      "skipAllowed": true,
+      "checklist": [
+        "Place limiter inline at API gateway middleware before upstream services",
+        "Keep rule configs cached in-memory on gateways with async refresh",
+        "Use a fast shared atomic store (or sharded in-memory counters)"
+      ],
+      "starterQuestions": [
+        "Should every gateway hit the shared store on every request or batch updates?"
+      ],
+      "exampleFormat": {
+        "label": "Example checkpoint structure",
+        "lines": [
+          "Request: Client -> Gateway -> Limiter middleware -> Upstream API",
+          "Counters: Sharded in-memory store (atomic script)",
+          "Rules: Config DB -> periodic/push sync to gateway memory"
+        ]
+      },
+      "tip": "Submitting your baseline reveals a burst + degraded-store constraint."
+    },
+    {
+      "id": "deep_dive",
+      "title": "Deep dive",
+      "goal": "Handle a noisy tenant burst while the shared limiter cache experiences high latency.",
+      "prompt": "Adapt your design so abusive bursts are stopped cheaply, healthy tenants aren't stalled by slow counter calls, and recovery is smooth.",
+      "skipAllowed": true,
+      "checklist": [
+        "Add strict short timeout + circuit breaker on remote counter calls",
+        "Add local in-memory fallback / emergency token buckets",
+        "Show how abused keys are dropped early without saturating Redis/store",
+        "Name concrete metrics (429 rate, limiter timeout %, p99 latency added)"
+      ],
+      "starterQuestions": [
+        "When falling back to local counters during an outage, how do we bound per-tenant overload?"
+      ],
+      "exampleFormat": {
+        "label": "Example checkpoint structure",
+        "lines": [
+          "Fast path: local burst deny-cache for already-exhausted keys",
+          "Degradation: 5ms timeout -> circuit breaker -> local per-node quota (limit / N)",
+          "Metrics: limiter overhead p99, fallback %, 429s by tenant"
+        ]
+      },
+      "tip": "Caching 'already blocked until resetAt' locally drops abusive floods with zero store calls."
+    },
+    {
+      "id": "wrap_debrief",
+      "title": "Wrap & debrief",
+      "goal": "Summarize accuracy vs. latency trade-off and an alternative approach.",
+      "prompt": "Summarize your hardest trade-off between global accuracy and request latency, name one downside, and describe one viable alternative.",
+      "skipAllowed": false,
+      "checklist": [
+        "Explain accuracy vs. latency trade-off",
+        "Name one concrete downside",
+        "Mention one viable alternative (e.g., sliding window counter vs. token bucket)"
+      ],
+      "starterQuestions": [
+        "What changes if the API spans multiple active-active regions?"
+      ],
+      "exampleFormat": {
+        "label": "Example checkpoint structure",
+        "lines": [
+          "Trade-off: strict atomic remote check vs. batched/local quota sync",
+          "Downside: brief overshoot under fallback or sync lag",
+          "Alternative: sliding window counter with periodic gossip sync"
+        ]
+      },
+      "tip": "Submit this final checkpoint, then click Finish to get your debrief."
+    }
+  ],
+  "facts": [
+    {
+      "id": "rl_volume",
+      "category": "volume",
+      "topics": ["volume", "traffic", "rps", "qps", "tenants", "scale"],
+      "canonicalAnswer": "Average 50,000 requests/second across 10,000 active developer tenants, with bursts up to 150,000 requests/second.",
+      "relatedStage": "brief_clarify",
+      "disclosurePolicy": "on_request"
+    },
+    {
+      "id": "rl_latency",
+      "category": "latency",
+      "topics": ["latency", "overhead", "sla", "budget", "speed", "p99"],
+      "canonicalAnswer": "Rate limiting should add at most 2 ms at p99 on the happy path.",
+      "relatedStage": "brief_clarify",
+      "disclosurePolicy": "on_request"
+    },
+    {
+      "id": "rl_accuracy",
+      "category": "consistency",
+      "topics": ["accuracy", "exact", "approximate", "distributed", "region", "race", "atomic"],
+      "canonicalAnswer": "Small single-digit percent overshoot during extreme bursts is acceptable if it keeps latency low and avoids blocking healthy traffic.",
+      "relatedStage": "brief_clarify",
+      "disclosurePolicy": "on_request"
+    },
+    {
+      "id": "rl_failure",
+      "category": "reliability",
+      "topics": ["fail", "outage", "open", "closed", "down", "redis", "fallback"],
+      "canonicalAnswer": "Standard APIs should prefer availability over hard rejection during a limiter outage, while protecting downstream services from unbounded floods.",
+      "relatedStage": "brief_clarify",
+      "disclosurePolicy": "open_choice"
+    },
+    {
+      "id": "rl_dimensions",
+      "category": "rules",
+      "topics": ["dimension", "key", "ip", "tenant", "endpoint", "tier", "plan", "burst"],
+      "canonicalAnswer": "Limits apply per tenant API key and route group (e.g., reads vs. writes), and legitimate short bursts should be allowed.",
+      "relatedStage": "interfaces_data",
+      "disclosurePolicy": "on_request"
+    },
+    {
+      "id": "rl_waf",
+      "category": "scope",
+      "topics": ["ddos", "waf", "bot", "billing", "invoice"],
+      "canonicalAnswer": "Volumetric L3/L4 DDoS mitigation and usage-based invoice billing are out of scope—focus on application-level HTTP rate limiting.",
+      "relatedStage": "brief_clarify",
+      "disclosurePolicy": "out_of_scope"
+    }
+  ],
+  "constraints": [
+    {
+      "id": "abusive_burst_lagging_store",
+      "eligibleAfterStage": "high_level_design",
+      "title": "Burst flood arrives while the limiter store slows to 80 ms",
+      "displayText": "One misbehaving tenant suddenly floods the gateway at 50× its quota at the exact moment a regional counter shard starts responding in 80 ms—threatening to blow the 2 ms budget for every healthy tenant.",
+      "expectedReasoning": "Stop waiting synchronously for 80 ms counter calls using tight timeouts + circuit breaker. Fall back to local per-node emergency quotas (e.g., plan/N with jitter) and cache already-exhausted keys locally in memory until resetAt so abusive floods are rejected with 429 in microseconds without hitting the lagging store.",
+      "scoringAnchors": [
+        "Identifies synchronous 80 ms dependency stalling healthy tenants",
+        "Introduces tight timeout + circuit breaker + local fallback quota",
+        "Adds local deny-cache or early rejection for abusive keys",
+        "Defines observability for fallback mode and per-tenant 429 spikes"
+      ]
+    }
+  ],
+  "hints": {
+    "brief_clarify": [
+      { "id": "rl_bc_1", "order": 1, "text": "Ask about added latency budget (e.g., 2 ms) and whether slight overshoot is acceptable." },
+      { "id": "rl_bc_2", "order": 2, "text": "Clarify fail-open vs. fail-closed behavior if the shared store is slow or down." }
+    ],
+    "interfaces_data": [
+      { "id": "rl_id_1", "order": 1, "text": "Watch out for the read-then-write race condition across multiple gateway pods—make check + decrement atomic." },
+      { "id": "rl_id_2", "order": 2, "text": "Remember HTTP 429 responses should tell well-behaved clients when to retry (Retry-After)." }
+    ],
+    "high_level_design": [
+      { "id": "rl_hld_1", "order": 1, "text": "Cache rate-limit rules in memory on gateways rather than querying the rule DB per request." },
+      { "id": "rl_hld_2", "order": 2, "text": "Keep counter keys tiny and expire idle keys automatically via TTL." }
+    ],
+    "deep_dive": [
+      { "id": "rl_dd_1", "order": 1, "text": "If a key is already out of tokens until T+40s, a local gateway deny-cache rejects repeats with zero network calls." },
+      { "id": "rl_dd_2", "order": 2, "text": "Pair a tight timeout with a circuit breaker that degrades cleanly to local per-node quotas." }
+    ],
+    "wrap_debrief": [
+      { "id": "rl_wd_1", "order": 1, "text": "Contrast exact central atomicity with batched/gossip approximate counting." }
+    ]
+  },
+  "rubric": [
+    {
+      "id": "framing_priorities",
+      "title": "Framing and priorities",
+      "weight": 20,
+      "stages": ["brief_clarify"],
+      "anchors": {
+        "1": "Ignores latency budget or failure mode entirely.",
+        "2": "Mentions scale but skips burst/accuracy/fail-open clarity.",
+        "3": "Clarifies RPS, burst need, 2 ms budget, and availability vs. strictness trade-off.",
+        "4": "Quantifies store ops/sec and explicitly distinguishes app throttling from L3/L4 DDoS."
+      },
+      "alternateApproaches": [
+        "Fail-open with local cap vs. strict fail-closed for sensitive mutation routes"
+      ],
+      "commonOmissions": [
+        "Clock skew / NTP drift affecting window boundaries",
+        "Returning Retry-After headers"
+      ],
+      "minimumEvidence": "Assumptions on RPS, burst, latency budget, and failure posture.",
+      "followUpFocus": "Confirm what happens to legitimate retries during a 429 burst."
+    },
+    {
+      "id": "algorithm_atomicity",
+      "title": "Algorithm, rules and atomicity",
+      "weight": 30,
+      "stages": ["interfaces_data", "high_level_design"],
+      "anchors": {
+        "1": "Uses non-atomic read-then-write across pods or hits relational DB per request.",
+        "2": "Names an algorithm without explaining data structure, atomicity, or rule caching.",
+        "3": "Selects suitable algorithm (token bucket or sliding window counter), prevents races atomically, and caches rules locally.",
+        "4": "Explains TTL cleanup, composite key sharding, memory footprint per tenant, and zero-downtime rule refresh."
+      },
+      "alternateApproaches": [
+        "Token bucket with Lua script in Redis",
+        "Sliding window counter with weighted previous-window approximation"
+      ],
+      "commonOmissions": [
+        "Race condition between GET and SET across gateway nodes",
+        "TTL expiration for inactive keys"
+      ],
+      "minimumEvidence": "Algorithm, key schema, atomic update mechanism, and gateway board diagram.",
+      "followUpFocus": "Ask how two gateways hitting the same key at the same millisecond avoid overselling tokens."
+    },
+    {
+      "id": "burst_degradation",
+      "title": "Burst flood and store degradation",
+      "weight": 35,
+      "stages": ["deep_dive"],
+      "anchors": {
+        "1": "Blocks every healthy request on the 80 ms store stall.",
+        "2": "Mentions fail-open without protecting upstreams or handling the 50× flood.",
+        "3": "Adds tight timeout, circuit breaker, local fallback quota, and early cheap rejection of abusive keys.",
+        "4": "Balances local deny-caching, adaptive fallback reset, shadow-mode/metrics, and recovery ramp without flapping."
+      },
+      "alternateApproaches": [
+        "Local per-node token bucket fallback (limit / activeNodes)",
+        "Hybrid periodic async sync batching local counts to shared store"
+      ],
+      "commonOmissions": [
+        "Thundering retry storm when clients ignore Retry-After",
+        "Detecting circuit-breaker flapping"
+      ],
+      "minimumEvidence": "Constraint response detailing timeout, fallback, flood absorption, and SLIs.",
+      "followUpFocus": "Tie fallback behavior directly to healthy tenant p99 staying near 2 ms."
+    },
+    {
+      "id": "communication_tradeoffs",
+      "title": "Communication and trade-offs",
+      "weight": 15,
+      "stages": ["wrap_debrief"],
+      "anchors": {
+        "1": "No clear trade-off stated.",
+        "2": "Lists generic pros/cons.",
+        "3": "States main trade-off, one downside, and one viable alternative.",
+        "4": "Explains multi-region evolution trigger (local-first + async global sync)."
+      },
+      "alternateApproaches": [
+        "Comparing gateway-side shared Redis vs. Envoy/edge-native distributed rate-limit service"
+      ],
+      "commonOmissions": [
+        "Cost of extra Redis round-trips vs. slight overshoot from batching"
+      ],
+      "minimumEvidence": "Wrap-up checkpoint naming main decision, downside, and alternative.",
+      "followUpFocus": "Ask when they would switch to batched local-first counting."
+    }
+  ],
+  "nextPracticeSlugs": ["url-shortener", "webhook-delivery"]
+}

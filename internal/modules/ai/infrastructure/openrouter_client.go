@@ -17,10 +17,8 @@ import (
 // OpenRouterClient calls OpenRouter or Groq's OpenAI-compatible chat completions API
 // using server-owned endpoint, credentials, model, and JSON output configuration.
 type OpenRouterClient struct {
-	provider         string
-	endpoint         string
-	apiKey           string
-	model            string
+	cfg              config.AIConfig
+	endpointOverride string
 	jsonMode         string
 	reasoningEnabled bool
 	httpClient       *http.Client
@@ -40,38 +38,18 @@ func WithHTTPClient(client *http.Client) OpenRouterOption {
 func WithEndpoint(endpoint string) OpenRouterOption {
 	return func(c *OpenRouterClient) {
 		if strings.TrimSpace(endpoint) != "" {
-			c.endpoint = endpoint
+			c.endpointOverride = endpoint
 		}
 	}
 }
 
 func NewOpenRouterClient(cfg config.AIConfig, opts ...OpenRouterOption) *OpenRouterClient {
-	provider := cfg.EffectiveProvider()
-	baseURL := cfg.OpenRouterBaseURL
-	apiKey := cfg.OpenRouterAPIKey
-	model := cfg.OpenRouterModel
-	if provider == config.AIProviderGroq {
-		baseURL = cfg.GroqBaseURL
-		if baseURL == "" {
-			baseURL = config.DefaultGroqChatEndpoint
-		}
-		apiKey = cfg.GroqAPIKey
-		model = cfg.GroqModel
-		if model == "" {
-			model = config.DefaultGroqAIModel
-		}
-	} else if baseURL == "" {
-		baseURL = config.DefaultOpenRouterEndpoint
-	}
 	jsonMode := cfg.OpenRouterJSONMode
 	if jsonMode == "" {
 		jsonMode = config.AIJSONModeSchema
 	}
 	client := &OpenRouterClient{
-		provider:         provider,
-		endpoint:         baseURL,
-		apiKey:           apiKey,
-		model:            model,
+		cfg:              cfg,
 		jsonMode:         jsonMode,
 		reasoningEnabled: cfg.ReasoningEnabled,
 		httpClient: &http.Client{
@@ -101,7 +79,7 @@ type openRouterPayload struct {
 	Stream              bool                `json:"stream"`
 	ResponseFormat      map[string]any      `json:"response_format,omitempty"`
 	Tools               []openRouterToolDef `json:"tools,omitempty"`
-	ToolChoice          string              `json:"tool_choice,omitempty"`
+	ToolChoice          any                 `json:"tool_choice,omitempty"`
 	ParallelToolCalls   *bool               `json:"parallel_tool_calls,omitempty"`
 	Provider            map[string]any      `json:"provider,omitempty"`
 	Reasoning           map[string]any      `json:"reasoning,omitempty"`
@@ -122,9 +100,22 @@ type openRouterFunction struct {
 	Parameters  map[string]any `json:"parameters"`
 }
 
+type openRouterMsgToolCall struct {
+	ID       string                  `json:"id"`
+	Type     string                  `json:"type"`
+	Function openRouterMsgToolCallFn `json:"function"`
+}
+
+type openRouterMsgToolCallFn struct {
+	Name      string `json:"name"`
+	Arguments string `json:"arguments"`
+}
+
 type openRouterMessage struct {
-	Role    string `json:"role"`
-	Content string `json:"content"`
+	Role       string                  `json:"role"`
+	Content    any                     `json:"content"`
+	ToolCalls  []openRouterMsgToolCall `json:"tool_calls,omitempty"`
+	ToolCallID string                  `json:"tool_call_id,omitempty"`
 }
 
 type openRouterResponse struct {
@@ -154,16 +145,43 @@ func (c *OpenRouterClient) StreamTools(ctx context.Context, req domain.ProviderR
 }
 
 func (c *OpenRouterClient) request(ctx context.Context, req domain.ProviderRequest, emit func(string) error, emitEvent func(domain.ProviderStreamEvent) error) (domain.ProviderResponse, error) {
+	provider := req.Provider
+	if provider == "" {
+		provider = c.cfg.EffectiveProvider()
+	}
+	model := req.Model
+	if model == "" {
+		model = c.cfg.ChatModel(provider)
+	}
+	var endpoint, apiKey string
+	switch provider {
+	case config.AIProviderOpenRouter:
+		endpoint, apiKey = c.cfg.OpenRouterBaseURL, c.cfg.OpenRouterAPIKey
+		if endpoint == "" {
+			endpoint = config.DefaultOpenRouterEndpoint
+		}
+	case config.AIProviderGroq:
+		endpoint, apiKey = c.cfg.GroqBaseURL, c.cfg.GroqAPIKey
+		if endpoint == "" {
+			endpoint = config.DefaultGroqChatEndpoint
+		}
+	default:
+		return domain.ProviderResponse{}, domain.ErrProviderError()
+	}
+	if c.endpointOverride != "" {
+		endpoint = c.endpointOverride
+	}
+
 	isStream := emit != nil || emitEvent != nil
-	isGroq := c.provider == config.AIProviderGroq
-	isGroqGPTOSS := isGroq && strings.HasPrefix(c.model, "openai/gpt-oss-")
-	isGroqQwen := isGroq && strings.HasPrefix(c.model, "qwen/")
+	isGroq := provider == config.AIProviderGroq
+	isGroqGPTOSS := isGroq && strings.HasPrefix(model, "openai/gpt-oss-")
+	isGroqQwen := isGroq && strings.HasPrefix(model, "qwen/")
 	hasTools := len(req.Tools) > 0
 
 	var responseFormat map[string]any
 	var providerPrefs map[string]any
 	var toolDefs []openRouterToolDef
-	var toolChoice string
+	var toolChoice any
 	var parallelTools *bool
 
 	if hasTools {
@@ -174,13 +192,19 @@ func (c *OpenRouterClient) request(ctx context.Context, req domain.ProviderReque
 				Function: openRouterFunction{
 					Name:        t.Name,
 					Description: t.Description,
-					Strict:      !isGroq || isGroqGPTOSS,
+					Strict:      !isGroq,
 					Parameters:  t.Parameters,
 				},
 			})
 		}
-		toolChoice = req.ToolChoice
-		if toolChoice == "" {
+		if strings.TrimSpace(req.ForcedToolName) != "" {
+			toolChoice = map[string]any{
+				"type":     "function",
+				"function": map[string]any{"name": strings.TrimSpace(req.ForcedToolName)},
+			}
+		} else if req.ToolChoice != "" {
+			toolChoice = req.ToolChoice
+		} else {
 			toolChoice = "auto"
 		}
 		if isGroq {
@@ -212,12 +236,41 @@ func (c *OpenRouterClient) request(ctx context.Context, req domain.ProviderReque
 		}
 	}
 
+	messages := []openRouterMessage{
+		{Role: "system", Content: req.SystemPrompt},
+		{Role: "user", Content: req.UserPrompt},
+	}
+	if len(req.Messages) > 0 {
+		messages = make([]openRouterMessage, 0, len(req.Messages))
+		for _, m := range req.Messages {
+			msg := openRouterMessage{
+				Role:       m.Role,
+				Content:    m.Content,
+				ToolCallID: m.ToolCallID,
+			}
+			if m.Role == "assistant" && len(m.ToolCalls) > 0 {
+				if m.Content == "" {
+					msg.Content = nil
+				}
+				msg.ToolCalls = make([]openRouterMsgToolCall, 0, len(m.ToolCalls))
+				for _, tc := range m.ToolCalls {
+					msg.ToolCalls = append(msg.ToolCalls, openRouterMsgToolCall{
+						ID:   tc.ID,
+						Type: "function",
+						Function: openRouterMsgToolCallFn{
+							Name:      tc.Name,
+							Arguments: tc.Arguments,
+						},
+					})
+				}
+			}
+			messages = append(messages, msg)
+		}
+	}
+
 	payload := openRouterPayload{
-		Model: c.model,
-		Messages: []openRouterMessage{
-			{Role: "system", Content: req.SystemPrompt},
-			{Role: "user", Content: req.UserPrompt},
-		},
+		Model:             model,
+		Messages:          messages,
 		Temperature:       0.2,
 		Stream:            isStream,
 		ResponseFormat:    responseFormat,
@@ -250,11 +303,11 @@ func (c *OpenRouterClient) request(ctx context.Context, req domain.ProviderReque
 		return domain.ProviderResponse{}, domain.ErrProviderError()
 	}
 
-	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, c.endpoint, bytes.NewReader(bodyBytes))
+	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(bodyBytes))
 	if err != nil {
 		return domain.ProviderResponse{}, domain.ErrProviderError()
 	}
-	httpReq.Header.Set("Authorization", "Bearer "+c.apiKey)
+	httpReq.Header.Set("Authorization", "Bearer "+apiKey)
 	httpReq.Header.Set("Content-Type", "application/json")
 	httpReq.Header.Set("Accept", "application/json")
 
@@ -310,6 +363,17 @@ func (c *OpenRouterClient) request(ctx context.Context, req domain.ProviderReque
 			AppErr:     domain.ErrRateLimited(domain.CodeProviderQuota, "AI provider quota reached. Please try again shortly."),
 			RetryAfter: parseBoundedRetryAfter(resp.Header.Get("Retry-After")),
 			StatusCode: resp.StatusCode,
+		}
+	case resp.StatusCode == http.StatusRequestEntityTooLarge:
+		reason := classifyUpstreamErrorReason(resp.StatusCode, raw)
+		appErr := domain.ErrProviderInvalidOutput("The request exceeded the AI provider size limit. Try shortening your note.")
+		if strings.Contains(reason, "rate_limit") || strings.Contains(reason, "tokens_per_minute") {
+			appErr = domain.ErrRateLimited(domain.CodeProviderQuota, "AI provider token limit reached for this request. Please try again shortly.")
+		}
+		return domain.ProviderResponse{}, &domain.ProviderError{
+			AppErr:     appErr,
+			StatusCode: resp.StatusCode,
+			Reason:     reason,
 		}
 	case resp.StatusCode == http.StatusRequestTimeout || resp.StatusCode == http.StatusGatewayTimeout:
 		return domain.ProviderResponse{}, &domain.ProviderError{AppErr: domain.ErrTimeout(), StatusCode: resp.StatusCode}

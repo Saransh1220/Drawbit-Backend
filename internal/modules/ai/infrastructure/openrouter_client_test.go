@@ -156,6 +156,11 @@ func TestOpenRouterClientToolCallingPayloadsByModel(t *testing.T) {
 	if seenBody["parallel_tool_calls"] != false || seenBody["response_format"] != nil || seenBody["tool_choice"] != "auto" {
 		t.Fatalf("unexpected gpt-oss tool payload: %+v", seenBody)
 	}
+	gptTools := seenBody["tools"].([]any)
+	gptFn := gptTools[0].(map[string]any)["function"].(map[string]any)
+	if gptFn["strict"] == true {
+		t.Fatalf("expected non-strict tool def on groq gpt-oss, got %+v", gptFn)
+	}
 
 	qwen := NewOpenRouterClient(config.AIConfig{Provider: config.AIProviderGroq, GroqAPIKey: "gsk", GroqModel: "qwen/qwen3.8-27b"}, WithEndpoint(server.URL))
 	if _, err := qwen.StreamTools(t.Context(), req, func(domain.ProviderStreamEvent) error { return nil }); err != nil {
@@ -290,5 +295,111 @@ func TestOpenRouterClientBlocksRedirectsAndHonorsCancel(t *testing.T) {
 	cSlow := NewOpenRouterClient(config.AIConfig{OpenRouterAPIKey: "k", OpenRouterModel: "m"}, WithEndpoint(slow.URL))
 	if _, err := cSlow.Generate(ctx, domain.ProviderRequest{Mode: domain.ModeDiagram, MaxTokens: 100}); !errors.Is(err, context.Canceled) {
 		t.Fatalf("expected context.Canceled, got %v", err)
+	}
+}
+
+func TestOpenRouterClientMultiRoundToolMessagesAndForcedChoice(t *testing.T) {
+	var seenBody map[string]any
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		seenBody = nil
+		if err := json.NewDecoder(r.Body).Decode(&seenBody); err != nil {
+			t.Fatal(err)
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = w.Write([]byte("data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"call_final\",\"function\":{\"name\":\"submit_interviewer_turn\",\"arguments\":\"{\\\"intent\\\":\\\"follow_up\\\",\\\"reply\\\":\\\"Why?\\\"}\"}}]}}]}\n\ndata: {\"choices\":[{\"finish_reason\":\"tool_calls\"}]}\n\ndata: [DONE]\n\n"))
+	}))
+	defer server.Close()
+
+	client := NewOpenRouterClient(config.AIConfig{
+		OpenRouterAPIKey: "sk-test",
+		OpenRouterModel:  "openai/gpt-4o-mini",
+	}, WithEndpoint(server.URL))
+
+	resp, err := client.StreamTools(t.Context(), domain.ProviderRequest{
+		Mode:      domain.ModeInterview,
+		MaxTokens: 1024,
+		Messages: []domain.ProviderMessage{
+			{Role: "system", Content: "Interviewer system"},
+			{Role: "user", Content: "Candidate turn"},
+			{Role: "assistant", ToolCalls: []domain.ToolCall{{ID: "call_read_1", Name: "lookup_interview_fact", Arguments: `{"topics":["volume"]}`}}},
+			{Role: "tool", ToolCallID: "call_read_1", Content: `{"facts":[]}`},
+		},
+		Tools: []domain.ToolDef{{
+			Name:        "submit_interviewer_turn",
+			Description: "Submit turn",
+			Parameters:  map[string]any{"type": "object"},
+		}},
+		ForcedToolName: "submit_interviewer_turn",
+	}, func(domain.ProviderStreamEvent) error { return nil })
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if len(resp.ToolCalls) != 1 || resp.ToolCalls[0].Name != "submit_interviewer_turn" {
+		t.Fatalf("unexpected tool calls: %+v", resp.ToolCalls)
+	}
+	msgs, ok := seenBody["messages"].([]any)
+	if !ok || len(msgs) != 4 {
+		t.Fatalf("expected 4 round-trip messages, got %+v", seenBody["messages"])
+	}
+	assistantMsg := msgs[2].(map[string]any)
+	if assistantMsg["role"] != "assistant" || assistantMsg["content"] != nil {
+		t.Fatalf("expected assistant tool-call message with null content, got %+v", assistantMsg)
+	}
+	toolCalls := assistantMsg["tool_calls"].([]any)
+	tc0 := toolCalls[0].(map[string]any)
+	if tc0["id"] != "call_read_1" || tc0["type"] != "function" {
+		t.Fatalf("unexpected tool_call wire shape: %+v", tc0)
+	}
+	toolMsg := msgs[3].(map[string]any)
+	if toolMsg["role"] != "tool" || toolMsg["tool_call_id"] != "call_read_1" {
+		t.Fatalf("unexpected tool result message: %+v", toolMsg)
+	}
+	choice, ok := seenBody["tool_choice"].(map[string]any)
+	if !ok || choice["type"] != "function" {
+		t.Fatalf("expected forced function tool_choice, got %+v", seenBody["tool_choice"])
+	}
+	fn := choice["function"].(map[string]any)
+	if fn["name"] != "submit_interviewer_turn" {
+		t.Fatalf("unexpected forced tool name: %+v", fn)
+	}
+}
+
+func TestChatRequestChoosesWorkflowEndpointAndModel(t *testing.T) {
+	type observation struct {
+		path    string
+		auth    string
+		payload openRouterPayload
+	}
+	observed := make(chan observation, 2)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		req := observation{path: r.URL.Path, auth: r.Header.Get("Authorization")}
+		if err := json.NewDecoder(r.Body).Decode(&req.payload); err != nil {
+			http.Error(w, "bad request", http.StatusBadRequest)
+			return
+		}
+		observed <- req
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = w.Write([]byte("data: {\"choices\":[{\"delta\":{\"content\":\"ok\"}}]}\n\ndata: {\"choices\":[{\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n"))
+	}))
+	defer server.Close()
+
+	client := NewOpenRouterClient(config.AIConfig{
+		OpenRouterBaseURL: server.URL + "/openrouter", OpenRouterAPIKey: "router-test", OpenRouterModel: "default-model",
+		GroqBaseURL: server.URL + "/groq", GroqAPIKey: "groq-test",
+	})
+	for _, tc := range []struct {
+		req               domain.ProviderRequest
+		path, auth, model string
+	}{
+		{domain.ProviderRequest{MaxTokens: 128}, "/openrouter", "Bearer router-test", "default-model"},
+		{domain.ProviderRequest{Provider: config.AIProviderGroq, Model: "workflow-model", MaxTokens: 128}, "/groq", "Bearer groq-test", "workflow-model"},
+	} {
+		if _, err := client.StreamTools(t.Context(), tc.req, func(domain.ProviderStreamEvent) error { return nil }); err != nil {
+			t.Fatal(err)
+		}
+		got := <-observed
+		if got.path != tc.path || got.auth != tc.auth || got.payload.Model != tc.model {
+			t.Fatalf("unexpected routing: path=%s model=%s", got.path, got.payload.Model)
+		}
 	}
 }

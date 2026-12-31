@@ -2,6 +2,7 @@ package application
 
 import (
 	"context"
+	"slices"
 
 	"github.com/drawbit/backend/internal/modules/ai/domain"
 )
@@ -14,13 +15,21 @@ func streamNib(ctx context.Context, generator toolStreamingGenerator, req domain
 	req.PlainText = false
 	req.Tools = enabledNibTools(input)
 	req.ToolChoice = "auto"
+	allowedTool := func(name string) bool {
+		return slices.ContainsFunc(req.Tools, func(tool domain.ToolDef) bool { return tool.Name == name })
+	}
 
-	_ = emit(StreamUpdate{Event: "status", Status: "thinking"})
+	if err := emit(StreamUpdate{Event: "status", Status: "thinking"}); err != nil {
+		return domain.ProviderResponse{}, err
+	}
 
 	lastStatus := "thinking"
-	return generator.StreamTools(ctx, req, func(ev domain.ProviderStreamEvent) error {
+	response, err := generator.StreamTools(ctx, req, func(ev domain.ProviderStreamEvent) error {
 		switch ev.Kind {
 		case "tool_start":
+			if !allowedTool(ev.ToolName) {
+				return nil
+			}
 			nextStatus := nibToolStatus(ev.ToolName)
 			if nextStatus != lastStatus {
 				lastStatus = nextStatus
@@ -34,4 +43,13 @@ func streamNib(ctx context.Context, generator toolStreamingGenerator, req domain
 		}
 		return nil
 	})
+	if err != nil {
+		return response, err
+	}
+	for _, call := range response.ToolCalls {
+		if !allowedTool(call.Name) {
+			return domain.ProviderResponse{}, domain.ErrProviderInvalidOutput("Nib called a tool unavailable for this request.")
+		}
+	}
+	return response, nil
 }

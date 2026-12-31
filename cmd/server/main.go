@@ -15,6 +15,7 @@ import (
 	"github.com/drawbit/backend/internal/modules/billing"
 	"github.com/drawbit/backend/internal/modules/canvas"
 	canvasHTTP "github.com/drawbit/backend/internal/modules/canvas/interfaces"
+	"github.com/drawbit/backend/internal/modules/interview"
 	"github.com/drawbit/backend/internal/modules/workspace"
 	"github.com/drawbit/backend/internal/shared/config"
 	"github.com/drawbit/backend/internal/shared/database"
@@ -104,6 +105,18 @@ func main() {
 		logger,
 		aiApp.WithCatalogProvider(architectureCatalogAdapter{service: architectureModule.Service}),
 	)
+	interviewModule, err := interview.NewModule(
+		dbPool,
+		aiModule.Store,
+		aiModule.Generator,
+		aiModule.Limiter,
+		cfg,
+		logger,
+	)
+	if err != nil {
+		logger.Error("Failed to initialize interview module", "error", err)
+		os.Exit(1)
+	}
 
 	// 6. Build HTTP Router
 	checkpointContext, stopCheckpoints := context.WithCancel(ctx)
@@ -113,6 +126,7 @@ func main() {
 	go canvasModule.RunStudioCleanup(checkpointContext)
 	go canvasModule.RunAssetCleanup(checkpointContext)
 	go aiModule.RunReceiptCleanup(checkpointContext)
+	go interviewModule.RunRetentionCleanup(checkpointContext)
 	router := gateway.NewRouter(gateway.RouterDeps{
 		Config:             cfg,
 		Logger:             logger,
@@ -124,6 +138,7 @@ func main() {
 		CanvasModule:       canvasModule,
 		WorkspaceModule:    workspace.NewModule(dbPool),
 		AIModule:           aiModule,
+		InterviewModule:    interviewModule,
 	})
 
 	// 7. Start HTTP Server

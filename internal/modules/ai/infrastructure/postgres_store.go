@@ -429,6 +429,223 @@ func (s *PostgresStore) PurgeExpired(ctx context.Context, now time.Time) error {
 	return err
 }
 
+// AdmitInTx reserves one AI credit slot and records/checks idempotency inside the caller's transaction.
+// It locks the user row FIRST to preserve the shared lock order across admission, finalization, and billing.
+func (s *PostgresStore) AdmitInTx(
+	ctx context.Context,
+	tx pgx.Tx,
+	userID, requestID string,
+	mode domain.Mode,
+	fingerprint [32]byte,
+	monthlyCredits int,
+	now time.Time,
+) (domain.AdmissionResult, error) {
+	u, month, err := lockUserAndRollover(ctx, tx, userID, monthlyCredits, now)
+	if err != nil {
+		return domain.AdmissionResult{}, err
+	}
+
+	var (
+		existingFP     []byte
+		state          string
+		leaseExpiresAt time.Time
+		expiresAt      time.Time
+	)
+	rowExists := true
+	err = tx.QueryRow(ctx, `
+		SELECT input_fingerprint, state, lease_expires_at, expires_at
+		FROM ai_generation_requests
+		WHERE user_id = $1 AND request_id = $2
+		FOR UPDATE
+	`, userID, requestID).Scan(&existingFP, &state, &leaseExpiresAt, &expiresAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		rowExists = false
+	} else if err != nil {
+		return domain.AdmissionResult{}, err
+	}
+
+	if rowExists && expiresAt.After(now) {
+		if !bytes.Equal(existingFP, fingerprint[:]) {
+			return domain.AdmissionResult{}, domain.ErrRequestConflict()
+		}
+		switch state {
+		case "pending":
+			if leaseExpiresAt.After(now) {
+				return domain.AdmissionResult{}, domain.ErrRequestInProgress()
+			}
+		case "completed":
+			return domain.AdmissionResult{
+				Outcome:        domain.AdmissionReplay,
+				AdmissionMonth: month,
+				Credits:        domain.CreditState{Remaining: u.remaining, Limit: u.limit, ResetAt: u.displayResetAt(now)},
+			}, nil
+		case "failed":
+			// Allow clean re-admission if caller retries an uncharged failed row.
+		}
+	}
+
+	var pendingCount int
+	if err := tx.QueryRow(ctx, `
+		SELECT COUNT(*)
+		FROM ai_generation_requests
+		WHERE user_id = $1
+		  AND request_id <> $2
+		  AND state = 'pending'
+		  AND lease_expires_at > $3
+	`, userID, requestID, now).Scan(&pendingCount); err != nil {
+		return domain.AdmissionResult{}, err
+	}
+	if u.remaining-pendingCount <= 0 {
+		return domain.AdmissionResult{}, domain.ErrCreditsExhausted(u.limit, u.displayResetAt(now))
+	}
+
+	leaseExp := now.Add(domain.PendingLeaseTTL)
+	receiptExp := now.Add(domain.ReceiptRetentionTTL)
+	if rowExists {
+		_, err = tx.Exec(ctx, `
+			UPDATE ai_generation_requests
+			SET mode = $3,
+			    input_fingerprint = $4,
+			    state = 'pending',
+			    admission_month = $5,
+			    lease_expires_at = $6,
+			    payload_key_id = NULL,
+			    payload_encrypted = NULL,
+			    payload_expires_at = NULL,
+			    error_code = NULL,
+			    expires_at = $7,
+			    updated_at = $8
+			WHERE user_id = $1 AND request_id = $2
+		`, userID, requestID, string(mode), fingerprint[:], month, leaseExp, receiptExp, now)
+	} else {
+		_, err = tx.Exec(ctx, `
+			INSERT INTO ai_generation_requests
+				(user_id, request_id, mode, input_fingerprint, state, admission_month, lease_expires_at, expires_at, created_at, updated_at)
+			VALUES ($1, $2, $3, $4, 'pending', $5, $6, $7, $8, $8)
+		`, userID, requestID, string(mode), fingerprint[:], month, leaseExp, receiptExp, now)
+	}
+	if err != nil {
+		return domain.AdmissionResult{}, err
+	}
+
+	return domain.AdmissionResult{
+		Outcome:        domain.AdmissionGranted,
+		AdmissionMonth: month,
+		Credits:        domain.CreditState{Remaining: u.remaining, Limit: u.limit, ResetAt: u.displayResetAt(now)},
+	}, nil
+}
+
+// CompleteInTx debits 1 AI credit and completes the admission receipt inside the caller's transaction.
+// The caller MUST lock the user row first (or call CompleteInTx before locking feature rows).
+func (s *PostgresStore) CompleteInTx(
+	ctx context.Context,
+	tx pgx.Tx,
+	userID, requestID, admissionMonth string,
+	monthlyCredits int,
+	now time.Time,
+) (domain.CreditState, error) {
+	var u lockedUser
+	err := tx.QueryRow(ctx, `
+		SELECT is_anonymous, subscription_tier, subscription_status, cancel_at_period_end, current_period_end,
+		       ai_credits_remaining, ai_credits_limit, COALESCE(ai_credits_reset_month, ''),
+		       ai_credits_next_reset_at, ai_credits_period_end, ai_credits_cycle_anchor
+		FROM users
+		WHERE id = $1
+		FOR UPDATE
+	`, userID).Scan(
+		&u.isAnonymous, &u.tier, &u.status, &u.cancelAtPeriodEnd, &u.currentPeriodEnd,
+		&u.remaining, &u.limit, &u.resetMonth,
+		&u.nextResetAt, &u.periodEnd, &u.cycleAnchor,
+	)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return domain.CreditState{}, appErrors.NewUnauthorized("Account not found.")
+	}
+	if err != nil {
+		return domain.CreditState{}, err
+	}
+
+	var (
+		state          string
+		storedMonth    string
+		leaseExpiresAt time.Time
+	)
+	err = tx.QueryRow(ctx, `
+		SELECT state, admission_month, lease_expires_at
+		FROM ai_generation_requests
+		WHERE user_id = $1 AND request_id = $2
+		FOR UPDATE
+	`, userID, requestID).Scan(&state, &storedMonth, &leaseExpiresAt)
+	if err != nil {
+		return domain.CreditState{}, domain.ErrRequestInProgress()
+	}
+	if state != "pending" || !leaseExpiresAt.After(now) {
+		return domain.CreditState{}, domain.ErrTimeout()
+	}
+
+	nowMonth := now.UTC().Format("2006-01")
+	rolledSinceAdmit := storedMonth != admissionMonth || storedMonth != nowMonth
+	if u.nextResetAt != nil && !u.nextResetAt.IsZero() {
+		rolledSinceAdmit = rolledSinceAdmit || !u.nextResetAt.UTC().After(now)
+	} else {
+		rolledSinceAdmit = rolledSinceAdmit || u.resetMonth != nowMonth
+	}
+	if rolledSinceAdmit {
+		return domain.CreditState{}, domain.ErrTimeout()
+	}
+	if !u.hasActivePlus() || u.hasExpiredCancellation(now) {
+		return domain.CreditState{}, domain.ErrPlusRequired()
+	}
+	if u.remaining <= 0 {
+		limit := u.limit
+		if limit == 0 {
+			limit = monthlyCredits
+		}
+		return domain.CreditState{}, domain.ErrCreditsExhausted(limit, u.displayResetAt(now))
+	}
+
+	newRemaining := u.remaining - 1
+	limit := u.limit
+	if limit == 0 {
+		limit = monthlyCredits
+	}
+	if _, err := tx.Exec(ctx, `
+		UPDATE users
+		SET ai_credits_remaining = $2,
+		    ai_credits_updated_at = $3,
+		    ai_last_used_at = $3,
+		    updated_at = NOW()
+		WHERE id = $1
+	`, userID, newRemaining, now); err != nil {
+		return domain.CreditState{}, err
+	}
+	if _, err := tx.Exec(ctx, `
+		UPDATE ai_generation_requests
+		SET state = 'completed',
+		    error_code = NULL,
+		    expires_at = $3,
+		    updated_at = $4
+		WHERE user_id = $1 AND request_id = $2
+	`, userID, requestID, now.Add(domain.ReceiptRetentionTTL), now); err != nil {
+		return domain.CreditState{}, err
+	}
+	return domain.CreditState{Remaining: newRemaining, Limit: limit, ResetAt: u.displayResetAt(now)}, nil
+}
+
+// FailInTx marks a pending AI admission receipt as failed inside the caller's transaction.
+func (s *PostgresStore) FailInTx(ctx context.Context, tx pgx.Tx, userID, requestID, errorCode string, now time.Time) error {
+	_, err := tx.Exec(ctx, `
+		UPDATE ai_generation_requests
+		SET state = 'failed',
+		    error_code = $3,
+		    payload_key_id = NULL,
+		    payload_encrypted = NULL,
+		    payload_expires_at = NULL,
+		    updated_at = $4
+		WHERE user_id = $1 AND request_id = $2 AND state = 'pending'
+	`, userID, requestID, errorCode, now)
+	return err
+}
+
 // HasActivePlus performs a read-only entitlement check without locking the user
 // row or mutating AI credit rollover state (used by free-tier STT transcription).
 func (s *PostgresStore) HasActivePlus(ctx context.Context, userID string) (bool, error) {

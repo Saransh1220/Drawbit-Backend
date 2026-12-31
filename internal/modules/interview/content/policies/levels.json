@@ -1,0 +1,152 @@
+[
+  {
+    "level": "junior",
+    "sortOrder": 1,
+    "label": "Junior (L3–L4)",
+    "experienceRange": "0–2 years",
+    "description": "Working end-to-end flow, clear APIs, basic async/storage split, and one simple failure mode.",
+    "pacingSummary": "1 checkpoint per step · auto-hints on gaps",
+    "expectations": {
+      "focus": "Deliver a clear, working end-to-end design before optimizing edge cases.",
+      "followUpStyle": "Ask one approachable, concrete question focused on a single core gap; offer gentle steering.",
+      "debriefBar": "Reward clean fundamentals, working component flow, and simple failure handling; do not penalize missing staff-level optimizations."
+    },
+    "stagePolicies": {
+      "brief_clarify": {
+        "maxClarifications": 2,
+        "maxCheckpoints": 1,
+        "targetMinutes": 5
+      },
+      "interfaces_data": {
+        "maxClarifications": 2,
+        "maxCheckpoints": 1,
+        "targetMinutes": 7
+      },
+      "high_level_design": {
+        "maxClarifications": 2,
+        "maxCheckpoints": 1,
+        "targetMinutes": 12
+      },
+      "deep_dive": {
+        "maxClarifications": 2,
+        "maxCheckpoints": 1,
+        "targetMinutes": 8
+      },
+      "wrap_debrief": {
+        "maxClarifications": 1,
+        "maxCheckpoints": 1,
+        "targetMinutes": 3
+      }
+    },
+    "rubricMultipliers": {
+      "brief_clarify": 1.25,
+      "interfaces_data": 1.25,
+      "high_level_design": 1.25,
+      "deep_dive": 0.7,
+      "wrap_debrief": 0.8
+    },
+    "autoHintOnMiss": true,
+    "autoHintOnConstraint": true,
+    "constraintFraming": "Frame the constraint as a realistic traffic or failure bump and focus on keeping the main user flow healthy; a guided hint is already unlocked."
+  },
+  {
+    "level": "mid",
+    "sortOrder": 2,
+    "label": "Mid-level (L5)",
+    "experienceRange": "3–5 years",
+    "description": "Capacity awareness, idempotency, retries/DLQ, read-after-write guarantees, and bottleneck isolation.",
+    "pacingSummary": "Up to 2 checkpoints per step",
+    "expectations": {
+      "focus": "Balance solid end-to-end architecture with practical capacity, consistency, and reliability reasoning.",
+      "followUpStyle": "Probe one concrete bottleneck, invariant, or failure consequence tied to a missing criterion.",
+      "debriefBar": "Expect explicit idempotency, retry/failure behavior, capacity grounding, and clear isolation of hot or slow paths."
+    },
+    "stagePolicies": {
+      "brief_clarify": {
+        "maxClarifications": 3,
+        "maxCheckpoints": 2,
+        "targetMinutes": 5
+      },
+      "interfaces_data": {
+        "maxClarifications": 2,
+        "maxCheckpoints": 2,
+        "targetMinutes": 7
+      },
+      "high_level_design": {
+        "maxClarifications": 2,
+        "maxCheckpoints": 2,
+        "targetMinutes": 10
+      },
+      "deep_dive": {
+        "maxClarifications": 2,
+        "maxCheckpoints": 2,
+        "targetMinutes": 12
+      },
+      "wrap_debrief": {
+        "maxClarifications": 1,
+        "maxCheckpoints": 1,
+        "targetMinutes": 6
+      }
+    },
+    "rubricMultipliers": {
+      "brief_clarify": 1.0,
+      "interfaces_data": 1.0,
+      "high_level_design": 1.0,
+      "deep_dive": 1.0,
+      "wrap_debrief": 1.0
+    },
+    "autoHintOnMiss": false,
+    "autoHintOnConstraint": false,
+    "constraintFraming": "Expect the candidate to protect healthy traffic, explain backlog drain or recovery, and name a meaningful operational metric."
+  },
+  {
+    "level": "senior",
+    "sortOrder": 3,
+    "label": "Senior (L6+)",
+    "experienceRange": "6+ years",
+    "description": "Deep trade-offs: fairness, backpressure, SLOs, failure domains, security bounds, cost, and alternatives.",
+    "pacingSummary": "Up to 2 checkpoints per step · 3 on Deep dive",
+    "expectations": {
+      "focus": "Move crisply through basics and spend depth on trade-offs, blast radius, cost, and defensible alternatives.",
+      "followUpStyle": "Skip basics; probe fairness, backpressure, poison pills, SLOs, security bounds, or multi-failure trade-offs tied to a missing criterion.",
+      "debriefBar": "Hold a high bar for proactive bottleneck analysis, quantified trade-offs, failure domains, operational cost, and credible alternatives."
+    },
+    "stagePolicies": {
+      "brief_clarify": {
+        "maxClarifications": 3,
+        "maxCheckpoints": 2,
+        "targetMinutes": 4
+      },
+      "interfaces_data": {
+        "maxClarifications": 2,
+        "maxCheckpoints": 2,
+        "targetMinutes": 6
+      },
+      "high_level_design": {
+        "maxClarifications": 2,
+        "maxCheckpoints": 2,
+        "targetMinutes": 10
+      },
+      "deep_dive": {
+        "maxClarifications": 3,
+        "maxCheckpoints": 3,
+        "targetMinutes": 18
+      },
+      "wrap_debrief": {
+        "maxClarifications": 1,
+        "maxCheckpoints": 1,
+        "targetMinutes": 7
+      }
+    },
+    "rubricMultipliers": {
+      "brief_clarify": 0.75,
+      "interfaces_data": 0.85,
+      "high_level_design": 0.85,
+      "deep_dive": 1.25,
+      "wrap_debrief": 1.3
+    },
+    "autoHintOnMiss": false,
+    "autoHintOnConstraint": false,
+    "constraintFraming": "Probe blast-radius isolation, adversarial/poison-pill limits, recovery drain bounds, SLO observability, and explicit cost trade-offs."
+  }
+]

@@ -152,6 +152,11 @@ type AIConfig struct {
 	Enabled                 bool
 	NibEnabled              bool
 	PlaygroundEnabled       bool
+	InterviewEnabled        bool
+	Canvas                  AIWorkflowConfig
+	Playground              AIWorkflowConfig
+	Interview               AIWorkflowConfig
+	Debrief                 AIWorkflowConfig
 	Provider                string
 	OpenRouterAPIKey        string
 	OpenRouterModel         string
@@ -201,6 +206,17 @@ func (c AIConfig) validate() error {
 		}
 		if strings.TrimSpace(c.OpenRouterModel) == "" {
 			return fmt.Errorf("OPENROUTER_MODEL is required when DRAWBIT_AI_ENABLED is true")
+		}
+	}
+	for _, workflow := range []struct {
+		name     string
+		settings AIWorkflowConfig
+	}{
+		{"AI_CANVAS", c.Canvas}, {"AI_PLAYGROUND", c.Playground},
+		{"AI_INTERVIEW", c.Interview}, {"AI_DEBRIEF", c.Debrief},
+	} {
+		if err := c.validateWorkflow(workflow.name, workflow.settings); err != nil {
+			return err
 		}
 	}
 	if c.OpenRouterJSONMode != AIJSONModeSchema && c.OpenRouterJSONMode != AIJSONModeObject {
@@ -300,6 +316,10 @@ func Load() (*Config, error) {
 	if err != nil {
 		return nil, fmt.Errorf("DRAWBIT_PLAYGROUND_ENABLED must be a boolean")
 	}
+	interviewEnabled, err := strconv.ParseBool(getEnv("DRAWBIT_INTERVIEW_ENABLED", "false"))
+	if err != nil {
+		return nil, fmt.Errorf("DRAWBIT_INTERVIEW_ENABLED must be a boolean")
+	}
 	aiReasoningEnabled, err := strconv.ParseBool(getEnv("OPENROUTER_REASONING_ENABLED", "false"))
 	if err != nil {
 		return nil, fmt.Errorf("OPENROUTER_REASONING_ENABLED must be a boolean")
@@ -359,6 +379,11 @@ func Load() (*Config, error) {
 			Enabled:                 aiEnabled,
 			NibEnabled:              nibEnabled,
 			PlaygroundEnabled:       playgroundEnabled,
+			InterviewEnabled:        interviewEnabled,
+			Canvas:                  loadAIWorkflow("AI_CANVAS"),
+			Playground:              loadAIWorkflow("AI_PLAYGROUND"),
+			Interview:               loadAIWorkflow("AI_INTERVIEW"),
+			Debrief:                 loadAIWorkflow("AI_DEBRIEF"),
 			Provider:                strings.ToLower(strings.TrimSpace(getEnv("AI_PROVIDER", AIProviderOpenRouter))),
 			OpenRouterAPIKey:        strings.TrimSpace(getEnv("OPENROUTER_API_KEY", "")),
 			OpenRouterModel:         strings.TrimSpace(getEnv("OPENROUTER_MODEL", "")),

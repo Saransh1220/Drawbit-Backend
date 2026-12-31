@@ -1,0 +1,262 @@
+{
+  "slug": "job-scheduler",
+  "version": 1,
+  "policyVersion": 1,
+  "rubricVersion": 1,
+  "published": true,
+  "lifecycleStatus": "published",
+  "sortOrder": 8,
+  "title": "Distributed job scheduler for reports",
+  "difficulty": "intermediate",
+  "estimatedMinutes": 45,
+  "topics": ["async", "reliability"],
+  "summary": "Design a reliable distributed scheduler supporting cron and ad-hoc jobs, worker leases, overlap policies, retries, and fairness.",
+  "brief": "A B2B analytics platform lets customers define scheduled recurring reports (daily/hourly cron) and trigger ad-hoc report exports. Reports run from seconds to several minutes and write externally visible files. Design the scheduler, execution workers, leasing, retries, and overlap handling.",
+  "startingInstructions": "Separate schedule materialization (creating runs) from execution leasing (running them). Reason carefully about crashed workers and side effects.",
+  "candidateGoals": [
+    "Materialize recurring cron schedules into durable idempotent run records",
+    "Coordinate multi-worker execution safely via leases and fencing tokens",
+    "Enforce tenant fairness and per-schedule overlap policies (skip, queue, cancel)",
+    "Handle a worker losing its lease after producing an external report artifact"
+  ],
+  "stages": [
+    {
+      "id": "brief_clarify",
+      "title": "Brief & clarify",
+      "goal": "Confirm job volume, run durations, overlap policy, execution guarantee, and fairness.",
+      "prompt": "Ask clarifying questions about schedule count, peak triggers, at-least-once vs. side-effect safety, and tenant overlap rules.",
+      "skipAllowed": true,
+      "checklist": [
+        "Confirm total schedules, runs/sec, and typical duration",
+        "Clarify at-least-once execution vs. externally visible duplicate reports",
+        "Ask about overlap rules when previous run is still executing",
+        "Ask about fairness across small vs. heavy enterprise tenants"
+      ],
+      "starterQuestions": [
+        "How many scheduled jobs and concurrent runs should we support?",
+        "If a daily report is still running when the next trigger fires, what should happen?",
+        "Can workers run jobs at-least-once, and are report artifacts externally visible?"
+      ],
+      "exampleFormat": {
+        "label": "Example checkpoint structure",
+        "lines": [
+          "Scale: [schedules, peak triggers/min, duration range]",
+          "Semantics: at-least-once dispatch + idempotent artifact commit",
+          "Overlap: configurable (skip / allow / queue_one)"
+        ]
+      },
+      "tip": "Exactly-once remote execution is impossible; idempotent commit + fencing tokens solve the real risk."
+    },
+    {
+      "id": "interfaces_data",
+      "title": "Interfaces & data",
+      "goal": "Define schedule, run, lease, and artifact schemas with unique occurrence keys.",
+      "prompt": "Outline APIs for creating/triggering jobs and the relational model preventing duplicate run creation and zombie overwrites.",
+      "skipAllowed": true,
+      "checklist": [
+        "Unique constraint `(scheduleId, scheduledFor)` prevents duplicate run creation",
+        "Separate Schedule definition from immutable RunOccurrence",
+        "Include `leaseOwner`, `leaseExpiresAt`, and monotonic `attemptNumber` / fencing token"
+      ],
+      "starterQuestions": [
+        "Do customers expect timezone-aware cron schedules including DST transitions?"
+      ],
+      "exampleFormat": {
+        "label": "Example checkpoint structure",
+        "lines": [
+          "Entities: JobSchedule(id, cron, tz, nextRunAt, overlap), JobRun(id, scheduleId, scheduledFor, status, leaseExp, fenceToken)",
+          "Unique: (scheduleId, scheduledFor)"
+        ]
+      },
+      "tip": "Monotonic fencing tokens stop a stalled zombie worker from overwriting a newer run's status."
+    },
+    {
+      "id": "high_level_design",
+      "title": "High-level design",
+      "goal": "Draw scheduler leader/partitioned scanners, durable run store, fair dispatch queue, leased workers, and artifact storage.",
+      "prompt": "Sketch schedule creation -> partitioned trigger scanner -> DB run record -> fair queue -> worker pool with heartbeats -> object storage + completion API.",
+      "skipAllowed": true,
+      "checklist": [
+        "Avoid single-point-of-failure cron scanner (partitioned claim or leader lease)",
+        "Use transactional claim + heartbeat lease renewal on workers",
+        "Enforce per-tenant concurrency fairness so big exports don't starve tiny ones"
+      ],
+      "starterQuestions": [
+        "Should workers pull from DB via `SKIP LOCKED` or consume from a separate queue?"
+      ],
+      "exampleFormat": {
+        "label": "Example checkpoint structure",
+        "lines": [
+          "Trigger: Partitioned scanners -> INSERT JobRun ON CONFLICT DO NOTHING -> update nextRunAt",
+          "Execute: Worker claims run + heartbeat renews lease -> writes temp artifact -> commits"
+        ]
+      },
+      "tip": "Submitting your baseline triggers a zombie-worker lease-loss constraint."
+    },
+    {
+      "id": "deep_dive",
+      "title": "Deep dive",
+      "goal": "Handle a worker losing its lease after creating an externally visible report but before marking completion.",
+      "prompt": "Adapt your design to prevent duplicate user-facing reports, stale status overwrites, and wasted reruns when a worker loses its lease mid-commit.",
+      "skipAllowed": true,
+      "checklist": [
+        "Write artifacts to immutable fenced/temp keys and commit pointer with compare-and-swap on `fenceToken`",
+        "Check for an already-committed artifact before re-executing (idempotent output key)",
+        "Reject late completion writes from expired zombie worker via `WHERE lease_owner=$1 AND fence_token=$2`",
+        "Name concrete metrics (lease-expiry %, duplicate-suppressed count, schedule lag)"
+      ],
+      "starterQuestions": [
+        "What if the report was already emailed/published externally rather than just stored in S3?"
+      ],
+      "exampleFormat": {
+        "label": "Example checkpoint structure",
+        "lines": [
+          "Commit: write to runs/{runId}/{fence}/report.csv -> CAS DB pointer (status=COMPLETED)",
+          "Safety: zombie worker CAS fails cleanly; retry checks committed pointer before re-running",
+          "Metrics: lease renewals missed, zombie rejections, run lag p95"
+        ]
+      },
+      "tip": "Clearly distinguish internal atomic artifact pointer swap from irreversible external side effects (like emails)."
+    },
+    {
+      "id": "wrap_debrief",
+      "title": "Wrap & debrief",
+      "goal": "Summarize DB-backed scheduler vs. dedicated workflow engine trade-offs.",
+      "prompt": "Summarize your hardest trade-off, one downside accepted, and a viable alternative approach.",
+      "skipAllowed": false,
+      "checklist": [
+        "State main reliability vs. complexity trade-off",
+        "Name one concrete downside",
+        "Mention one viable alternative"
+      ],
+      "starterQuestions": [
+        "When does switching to a dedicated durable-execution engine make sense?"
+      ],
+      "exampleFormat": {
+        "label": "Example checkpoint structure",
+        "lines": [
+          "Trade-off: Postgres lease queue vs. Temporal/Celery-style engine",
+          "Downside: DB polling load and manual heartbeat bookkeeping at extreme scale",
+          "Alternative: partitioned Kafka/queue dispatcher with DB outbox truth"
+        ]
+      },
+      "tip": "Submit this final checkpoint, then click Finish to receive your debrief."
+    }
+  ],
+  "facts": [
+    { "id": "js_volume", "category": "volume", "topics": ["volume", "scale", "jobs", "cron", "runs", "qps"], "canonicalAnswer": "500,000 active schedules across 5,000 tenants. Top-of-hour bursts trigger ~2,000 runs/second; jobs last 5 seconds to 10 minutes.", "relatedStage": "brief_clarify", "disclosurePolicy": "on_request" },
+    { "id": "js_overlap", "category": "policy", "topics": ["overlap", "concurrent", "skip", "queue", "duplicate"], "canonicalAnswer": "Each schedule configures an overlap policy (skip, queue one, or allow concurrent). Default is skip if the prior run is still active.", "relatedStage": "brief_clarify", "disclosurePolicy": "on_request" },
+    { "id": "js_semantics", "category": "consistency", "topics": ["exactly", "at-least-once", "idempotent", "duplicate", "side effect"], "canonicalAnswer": "At-least-once execution is acceptable at the worker layer, but customers must not see duplicate finalized reports or corrupted status.", "relatedStage": "brief_clarify", "disclosurePolicy": "on_request" },
+    { "id": "js_fairness", "category": "fairness", "topics": ["fair", "tenant", "noisy", "priority", "quota", "starve"], "canonicalAnswer": "A single enterprise tenant running 10,000 ad-hoc exports must not starve smaller tenants' scheduled reports.", "relatedStage": "high_level_design", "disclosurePolicy": "on_request" },
+    { "id": "js_scope", "category": "scope", "topics": ["dag", "airflow", "etl", "ml", "gpu", "billing"], "canonicalAnswer": "Complex multi-step DAG dependencies and GPU training pipelines are outside scope—focus on single-job scheduling.", "relatedStage": "brief_clarify", "disclosurePolicy": "out_of_scope" }
+  ],
+  "constraints": [
+    {
+      "id": "lease_lost_after_artifact",
+      "eligibleAfterStage": "high_level_design",
+      "title": "Worker loses its lease after creating an external report",
+      "displayText": "Worker A experiences a 45-second network stall right after uploading report `2026-12-29.pdf` to object storage—before committing `COMPLETED` in the DB. Its lease expires, Worker B starts running the same job, and then Worker A wakes up and tries to mark it done.",
+      "expectedReasoning": "Use monotonic fencing tokens (`attemptNumber`/epoch) on every run claim. Write artifacts to fenced paths (`runs/{runId}/{fence}/...`) and commit the winning artifact pointer atomically via CAS in DB (`WHERE id=$1 AND lease_owner=$2 AND fence_token=$3`). Reject Worker A's stale commit cleanly, delete orphaned temp artifacts via GC, and check/publish deterministically before triggering irreversible external notifications (via outbox after DB commit).",
+      "scoringAnchors": [
+        "Explains fencing token / lease-owner CAS rejecting zombie Worker A",
+        "Separates temp/fenced artifact upload from atomic DB publish pointer",
+        "Triggers external notifications strictly after DB commit (outbox) to avoid duplicate visible side effects",
+        "Names orphan-GC and lease-loss/zombie-rejection observability metrics"
+      ]
+    }
+  ],
+  "hints": {
+    "brief_clarify": [
+      { "id": "js_bc_1", "order": 1, "text": "Ask about overlap policy when a job is still running and tenant fairness rules." },
+      { "id": "js_bc_2", "order": 2, "text": "Clarify whether report artifacts are visible externally before DB completion commits." }
+    ],
+    "interfaces_data": [
+      { "id": "js_id_1", "order": 1, "text": "Enforce `UNIQUE(schedule_id, scheduled_for)` so redundant scanners never create duplicate runs." },
+      { "id": "js_id_2", "order": 2, "text": "Give every claim an incrementing `fence_token` alongside `lease_expires_at`." }
+    ],
+    "high_level_design": [
+      { "id": "js_hld_1", "order": 1, "text": "Use `FOR UPDATE SKIP LOCKED` or partitioned scanners so multiple scheduler instances cooperate safely." },
+      { "id": "js_hld_2", "order": 2, "text": "Cap concurrent runs per tenant so ad-hoc bursts don't starve scheduled reports." }
+    ],
+    "deep_dive": [
+      { "id": "js_dd_1", "order": 1, "text": "Commit the report artifact via a two-step pattern: upload to fenced key -> CAS DB pointer -> emit notification via outbox." },
+      { "id": "js_dd_2", "order": 2, "text": "Garbage-collect unreferenced temp artifacts left behind by fenced-out workers." }
+    ],
+    "wrap_debrief": [
+      { "id": "js_wd_1", "order": 1, "text": "Contrast DB-backed leasing vs. a separate broker + worker cluster." }
+    ]
+  },
+  "rubric": [
+    {
+      "id": "framing_priorities",
+      "title": "Framing and priorities",
+      "weight": 20,
+      "stages": ["brief_clarify"],
+      "anchors": {
+        "1": "Assumes jobs never overlap, fail, or stall.",
+        "2": "Covers basic cron triggers without semantics, duration, or fairness.",
+        "3": "Clarifies scale, duration, overlap policy, at-least-once semantics, and tenant fairness.",
+        "4": "Distinguishes internal run retries from irreversible external report visibility."
+      },
+      "alternateApproaches": ["Skip vs. queue-one overlap policies"],
+      "commonOmissions": ["DST/timezone semantics for cron", "Noisy-neighbor tenant isolation"],
+      "minimumEvidence": "Clarified load, overlap, fairness, and execution semantics.",
+      "followUpFocus": "Verify what happens if a job exceeds its interval."
+    },
+    {
+      "id": "scheduler_leasing_model",
+      "title": "Schedule materialization, leasing and fairness",
+      "weight": 30,
+      "stages": ["interfaces_data", "high_level_design"],
+      "anchors": {
+        "1": "Single-node cron loop with no durability or duplicate protection.",
+        "2": "Draws DB + workers but misses unique occurrence key, leases, or tenant fairness.",
+        "3": "Uses unique `(scheduleId, scheduledFor)`, durable run store, heartbeated leases, and tenant concurrency caps.",
+        "4": "Covers partitioned scanning, `SKIP LOCKED`, retry backoff, and separate ad-hoc vs. scheduled pools."
+      },
+      "alternateApproaches": [
+        "Postgres `FOR UPDATE SKIP LOCKED` run queue",
+        "Partitioned scanner -> transactional outbox -> fair-queued broker"
+      ],
+      "commonOmissions": ["Duplicate run creation from concurrent scanners", "Heartbeat interval vs. lease TTL"],
+      "minimumEvidence": "Schema invariants and scheduler/worker board diagram.",
+      "followUpFocus": "Ask how two scheduler nodes avoid firing the same cron tick twice."
+    },
+    {
+      "id": "zombie_worker_safety",
+      "title": "Lease-loss and zombie-worker safety",
+      "weight": 35,
+      "stages": ["deep_dive"],
+      "anchors": {
+        "1": "Allows zombie Worker A to overwrite Worker B or publish duplicate visible reports.",
+        "2": "Mentions checking status without a monotonic fence token or fenced artifact commit.",
+        "3": "Uses fence token CAS, separates staged upload from visible commit pointer, and tracks lease/zombie metrics.",
+        "4": "Adds post-commit outbox notification, temp-artifact GC, and clear handling of irreversible external actions."
+      },
+      "alternateApproaches": [
+        "Fenced storage path + DB atomic pointer swap",
+        "Deterministic idempotency key passed to downstream artifact/publish API"
+      ],
+      "commonOmissions": ["Orphan temp file cleanup", "External side effect before DB commit"],
+      "minimumEvidence": "Constraint walkthrough handling the stalled Worker A and Worker B race.",
+      "followUpFocus": "Trace Worker A's exact DB UPDATE when it wakes up."
+    },
+    {
+      "id": "communication_tradeoffs",
+      "title": "Communication and trade-offs",
+      "weight": 15,
+      "stages": ["wrap_debrief"],
+      "anchors": {
+        "1": "No clear trade-off stated.",
+        "2": "Generic pros/cons.",
+        "3": "States main trade-off, one downside, and one viable alternative.",
+        "4": "Explains when operational footprint justifies a durable-execution engine."
+      },
+      "alternateApproaches": ["Custom Postgres scheduler vs. durable-execution framework"],
+      "commonOmissions": ["Clock drift between scheduler nodes"],
+      "minimumEvidence": "Wrap-up trade-off, downside, and alternative.",
+      "followUpFocus": "Ask what downside they accepted with their lease TTL choice."
+    }
+  ],
+  "nextPracticeSlugs": ["flash-sale-holds", "notification-service"]
+}

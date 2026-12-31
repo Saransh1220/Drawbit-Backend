@@ -19,6 +19,8 @@ type Module struct {
 	Service           *application.Service
 	TranscribeService *application.TranscribeService
 	Store             *infrastructure.PostgresStore
+	Generator         application.Generator
+	Limiter           application.Limiter
 	logger            *slog.Logger
 }
 
@@ -57,6 +59,8 @@ func NewModule(pool *pgxpool.Pool, redisClient *redis.Client, cfg *config.Config
 		Service:           service,
 		TranscribeService: transcribeService,
 		Store:             store,
+		Generator:         generator,
+		Limiter:           limiter,
 		logger:            logger,
 	}
 }

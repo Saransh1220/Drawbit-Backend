@@ -1,0 +1,263 @@
+{
+  "slug": "video-streaming",
+  "version": 1,
+  "policyVersion": 1,
+  "rubricVersion": 1,
+  "published": true,
+  "lifecycleStatus": "published",
+  "sortOrder": 12,
+  "title": "Video upload & adaptive streaming",
+  "difficulty": "advanced",
+  "estimatedMinutes": 50,
+  "topics": ["async", "storage"],
+  "summary": "Design chunked resumable video uploads, distributed DAG transcoding into HLS/DASH adaptive bitrates, CDN distribution, and origin shielding.",
+  "brief": "A creator learning platform lets instructors upload HD videos (up to 10 GB) and streams them smoothly to learners across mobile and desktop connections. Design resumable uploads, adaptive bitrate transcoding, playback manifests, and global CDN delivery.",
+  "startingInstructions": "Keep multi-GB video bytes off API nodes and split large videos into parallelizable chunks for fast transcoding and adaptive playback.",
+  "candidateGoals": [
+    "Design multipart resumable uploads straight to object storage",
+    "Split and transcode videos in parallel into multiple resolutions/codecs (HLS/DASH)",
+    "Generate manifests & immutable segments served via global CDN",
+    "Shield origin storage when a viral upload spikes cache misses before CDN warms"
+  ],
+  "stages": [
+    {
+      "id": "brief_clarify",
+      "title": "Brief & clarify",
+      "goal": "Confirm upload size, daily hours uploaded, viewers/sec, resolutions, and live vs. VOD.",
+      "prompt": "Ask clarifying questions about video length/size, VOD vs. live streaming, resolution tiers, and start-to-play latency.",
+      "skipAllowed": true,
+      "checklist": [
+        "Confirm VOD vs. live scope (and DRM/ads scope)",
+        "Confirm uploads/day, max file size, and concurrent viewers",
+        "Clarify target resolutions & codecs (e.g., 360p–1080p HLS/DASH)",
+        "Confirm acceptable processing time before publish"
+      ],
+      "starterQuestions": [
+        "Is this strictly video-on-demand (VOD) or is live streaming in scope?",
+        "How many video hours are uploaded daily, and what peak concurrent viewers stream?",
+        "What resolution tiers and playback startup latency should we target?"
+      ],
+      "exampleFormat": {
+        "label": "Example checkpoint structure",
+        "lines": [
+          "Scope: VOD only (no live, no ad-insertion)",
+          "Volume: [uploads/day, up to 10 GB, concurrent viewers]",
+          "Playback: HLS/DASH (360p/720p/1080p), < 2s start latency"
+        ]
+      },
+      "tip": "Quantifying daily TB of encoded output quickly explains why CDN egress & tiered storage dominate cost."
+    },
+    {
+      "id": "interfaces_data",
+      "title": "Interfaces & data",
+      "goal": "Define multipart upload session, transcode job/manifest metadata, and playback URL contract.",
+      "prompt": "Specify APIs for initiating/resuming chunked uploads, checking transcode progress, and fetching signed playback manifests.",
+      "skipAllowed": true,
+      "checklist": [
+        "Multipart resumable upload with per-part ETags and resume offset",
+        "Explicit lifecycle: UPLOADING -> QUEUED -> TRANSCODING -> READY / FAILED",
+        "Immutable versioned segment paths + manifest pointer (HLS `.m3u8` / DASH `.mpd`)"
+      ],
+      "starterQuestions": [
+        "Can learners start watching a lower resolution (e.g., 360p) before 1080p finishes?"
+      ],
+      "exampleFormat": {
+        "label": "Example checkpoint structure",
+        "lines": [
+          "APIs: POST /videos/init, PUT part (presigned), POST /complete, GET /videos/{id}/playback",
+          "Entities: Video(id, status, duration), Rendition(videoId, resolution, codec, manifestKey)"
+        ]
+      },
+      "tip": "Publishing 360p/720p progressively cuts perceived creator wait time drastically."
+    },
+    {
+      "id": "high_level_design",
+      "title": "High-level design",
+      "goal": "Draw client multipart upload -> raw storage -> chunk splitter/DAG workers -> encoded storage -> CDN + player.",
+      "prompt": "Sketch upload, parallel GOP-aligned transcode workers, manifest builder, metadata DB, and CDN playback path.",
+      "skipAllowed": true,
+      "checklist": [
+        "Direct multipart upload to object storage (never proxied through API)",
+        "Chunk raw video into parallel segments (GOP-aligned) -> distributed transcode pool",
+        "Assemble HLS/DASH segments + master manifest -> encoded bucket -> CDN",
+        "Adaptive bitrate player switches renditions per segment dynamically"
+      ],
+      "starterQuestions": [
+        "Should every video be transcoded into all bitrates up front, or only popular ones?"
+      ],
+      "exampleFormat": {
+        "label": "Example checkpoint structure",
+        "lines": [
+          "Ingest: Client -> presigned multipart -> Raw bucket -> Split/Queue -> Transcode DAG -> Encoded bucket",
+          "Play: Player -> API (auth/manifest URL) -> CDN Edge -> Segments"
+        ]
+      },
+      "tip": "Submitting your baseline triggers a cold-cache viral origin-miss constraint."
+    },
+    {
+      "id": "deep_dive",
+      "title": "Deep dive",
+      "goal": "Protect origin storage during a viral launch before CDN edges warm up.",
+      "prompt": "Adapt your design for a viral cold-cache spike hitting uncached segments at once, covering origin shielding, request coalescing, pre-warming, and fallback.",
+      "skipAllowed": true,
+      "checklist": [
+        "Add CDN origin shield / regional mid-tier cache layer",
+        "Enable request coalescing (collapsed forwarding) so 10,000 misses trigger 1 origin fetch per segment",
+        "Pre-warm early opening segments (first 30–60s) on viral/featured publish",
+        "Track cache hit ratio, origin egress bytes, rebuffer ratio, and startup time"
+      ],
+      "starterQuestions": [
+        "What happens if one edge PoP falls behind while viewers skip mid-video?"
+      ],
+      "exampleFormat": {
+        "label": "Example checkpoint structure",
+        "lines": [
+          "Shield: Edge PoP -> Regional Origin Shield (request coalescing) -> Encoded bucket",
+          "Warming: push first N segments to shield/top PoPs on featured release",
+          "Metrics: CDN hit %, origin 5xx/egress, playback rebuffer rate"
+        ]
+      },
+      "tip": "Pre-warming just the first 30 seconds gives huge startup protection without wasting storage across the whole video."
+    },
+    {
+      "id": "wrap_debrief",
+      "title": "Wrap & debrief",
+      "goal": "Summarize transcoding cost/latency vs. codec efficiency and viable alternatives.",
+      "prompt": "Summarize your hardest trade-off (e.g., eager multi-codec transcode vs. storage/compute cost), one accepted downside, and one alternative.",
+      "skipAllowed": false,
+      "checklist": [
+        "State main cost/latency/quality trade-off",
+        "Name one concrete downside",
+        "Mention one viable alternative"
+      ],
+      "starterQuestions": [
+        "When does AV1/HEVC justify higher transcode CPU vs. H.264?"
+      ],
+      "exampleFormat": {
+        "label": "Example checkpoint structure",
+        "lines": [
+          "Trade-off: multi-bitrate eager encode (fast startup) vs. compute/storage cost",
+          "Downside: encoding CPU spent on videos with 2 views",
+          "Alternative: fast H.264 720p first, then lazy high-res/AV1 for popular videos"
+        ]
+      },
+      "tip": "Submit this final checkpoint, then click Finish to receive your debrief."
+    }
+  ],
+  "facts": [
+    { "id": "vs_volume", "category": "volume", "topics": ["volume", "scale", "uploads", "viewers", "bandwidth", "size"], "canonicalAnswer": "5,000 video uploads/day (average 30 min / 1.5 GB, max 10 GB) and 500,000 peak concurrent viewers.", "relatedStage": "brief_clarify", "disclosurePolicy": "on_request" },
+    { "id": "vs_vod", "category": "scope", "topics": ["live", "vod", "ads", "drm", "comments", "recommendations"], "canonicalAnswer": "VOD only. Live streaming, ad insertion, and recommendation feeds are out of scope. Signed short-lived URLs are enough for access control.", "relatedStage": "brief_clarify", "disclosurePolicy": "out_of_scope" },
+    { "id": "vs_formats", "category": "formats", "topics": ["resolution", "codec", "hls", "dash", "bitrate", "4k", "1080"], "canonicalAnswer": "Support 360p, 720p, and 1080p adaptive streaming (HLS or DASH) with 4–6 second segments.", "relatedStage": "brief_clarify", "disclosurePolicy": "on_request" },
+    { "id": "vs_latency", "category": "latency", "topics": ["latency", "startup", "buffer", "sla", "transcode"], "canonicalAnswer": "Video startup should stay under 2 seconds p95. Instructors expect a playable version within 10–15 minutes of upload completion.", "relatedStage": "brief_clarify", "disclosurePolicy": "on_request" },
+    { "id": "vs_storage", "category": "storage", "topics": ["retention", "archive", "tier", "cost", "raw"], "canonicalAnswer": "Keep published renditions durably; raw source files can move to cheaper cold archival storage after verified transcoding.", "relatedStage": "interfaces_data", "disclosurePolicy": "open_choice" }
+  ],
+  "constraints": [
+    {
+      "id": "viral_cold_cache_origin_spike",
+      "eligibleAfterStage": "high_level_design",
+      "title": "A viral video spikes origin misses before CDN warms",
+      "displayText": "An announcement video goes viral 30 seconds after publishing. 250,000 viewers simultaneously request the opening 6-second segments from dozens of cold CDN edge PoPs—threatening to saturate origin storage read throughput and spike rebuffering.",
+      "expectedReasoning": "Insert a regional CDN origin shield layer with collapsed forwarding / request coalescing so simultaneous misses for the same segment become 1 origin fetch per shield. Pre-warm opening segments for featured/announced releases, set long immutable `Cache-Control` headers on immutable segments (short on manifests if progressive), keep multi-bucket/replicated origin capacity, and fall back to lower-bitrate rendition if high-bitrate misses saturate.",
+      "scoringAnchors": [
+        "Identifies cold-cache fan-in hammering origin storage",
+        "Adds regional origin shield + collapsed forwarding/request coalescing",
+        "Uses immutable segment caching + opening-segment pre-warming (or progressive lower bitrate)",
+        "Names CDN hit %, origin egress/5xx, and startup/rebuffer SLIs"
+      ]
+    }
+  ],
+  "hints": {
+    "brief_clarify": [
+      { "id": "vs_bc_1", "order": 1, "text": "Confirm VOD vs. live scope, target resolutions, and peak concurrent viewers." },
+      { "id": "vs_bc_2", "order": 2, "text": "Ask about max file size (resumability matters a lot at 10 GB!)." }
+    ],
+    "interfaces_data": [
+      { "id": "vs_id_1", "order": 1, "text": "Use multipart resumable presigned uploads so a dropped Wi-Fi connection resumes from the last chunk." },
+      { "id": "vs_id_2", "order": 2, "text": "Make segment filenames immutable/content-versioned so CDNs cache them forever." }
+    ],
+    "high_level_design": [
+      { "id": "vs_hld_1", "order": 1, "text": "Split the raw video on GOP/keyframe boundaries so dozens of workers transcode chunks in parallel." },
+      { "id": "vs_hld_2", "order": 2, "text": "Separate metadata/auth API from actual video bytes served over CDN." }
+    ],
+    "deep_dive": [
+      { "id": "vs_dd_1", "order": 1, "text": "Add an origin shield with collapsed forwarding so 100k misses turn into 1 fetch per segment." },
+      { "id": "vs_dd_2", "order": 2, "text": "Pre-warm only the opening 30–60 seconds on featured drops to protect startup time cheaply." }
+    ],
+    "wrap_debrief": [
+      { "id": "vs_wd_1", "order": 1, "text": "Compare eager full-ladder encoding vs. fast baseline + lazy high-res/AV1 encoding for popular videos." }
+    ]
+  },
+  "rubric": [
+    {
+      "id": "framing_priorities",
+      "title": "Framing and priorities",
+      "weight": 20,
+      "stages": ["brief_clarify"],
+      "anchors": {
+        "1": "Confuses VOD with live or skips bitrate/bandwidth math.",
+        "2": "Mentions streaming generally without upload size, viewer scale, or startup SLA.",
+        "3": "Clarifies VOD scope, upload size/count, adaptive resolutions, and viewer concurrency.",
+        "4": "Quantifies storage/egress magnitude cleanly to motivate CDN & tiered storage."
+      },
+      "alternateApproaches": ["HLS vs. DASH (or CMAF single-segment multi-manifest)"],
+      "commonOmissions": ["Resumability for 10 GB uploads", "Cold archival tier for raw source files"],
+      "minimumEvidence": "Clarified VOD scope, scale, resolutions, and latency targets.",
+      "followUpFocus": "Verify how long a 10 GB upload takes and how failures resume."
+    },
+    {
+      "id": "ingest_transcode_cdn",
+      "title": "Resumable ingest, transcode DAG and CDN",
+      "weight": 30,
+      "stages": ["interfaces_data", "high_level_design"],
+      "anchors": {
+        "1": "Proxies 10 GB files through API servers or transcodes synchronously on one box.",
+        "2": "Mentions async transcoding & CDN without chunking, manifests, or resumable uploads.",
+        "3": "Uses multipart resumable uploads, parallel chunk transcoding, HLS/DASH manifests, and CDN playback.",
+        "4": "Details GOP alignment, progressive rendition publishing, signed playback auth, and idempotent job DAG."
+      },
+      "alternateApproaches": [
+        "GOP-aligned parallel chunk transcode DAG + stitch",
+        "Single-pass encoding for short clips, parallel chunked DAG for long videos"
+      ],
+      "commonOmissions": ["Authorizing signed manifest/segment access", "Retry safety on failed chunk jobs"],
+      "minimumEvidence": "Upload/transcode/CDN diagram and resumable API lifecycle.",
+      "followUpFocus": "Ask how a 2-hour video finishes transcoding in under 10 minutes."
+    },
+    {
+      "id": "origin_shield_viral_spike",
+      "title": "Cold-cache viral spike and origin protection",
+      "weight": 35,
+      "stages": ["deep_dive"],
+      "anchors": {
+        "1": "Lets 250k viewers slam object storage directly on cold edge misses.",
+        "2": "Mentions 'add CDN' or caching without origin shielding or request coalescing.",
+        "3": "Adds origin shield + request coalescing, immutable cache headers, warming strategy, and key playback SLIs.",
+        "4": "Combines opening-segment pre-warm, graceful bitrate fallback, multi-region origin replication, and byte-range efficiency."
+      },
+      "alternateApproaches": [
+        "Regional CDN origin shield with collapsed forwarding",
+        "Multi-CDN router + pre-warming popular/featured opening chunks"
+      ],
+      "commonOmissions": ["Request coalescing for thundering misses", "Segment vs. manifest Cache-Control TTL"],
+      "minimumEvidence": "Adapted board/walkthrough protecting origin during viral cold launch.",
+      "followUpFocus": "Trace what happens when 5,000 viewers in one city request segment #1 simultaneously."
+    },
+    {
+      "id": "communication_tradeoffs",
+      "title": "Communication and trade-offs",
+      "weight": 15,
+      "stages": ["wrap_debrief"],
+      "anchors": {
+        "1": "No clear trade-off stated.",
+        "2": "Generic pros/cons.",
+        "3": "Names main trade-off, downside, and viable alternative.",
+        "4": "Ties view-count power law cleanly to lazy/popularity-driven encoding tiers."
+      },
+      "alternateApproaches": ["Eager full ladder vs. baseline 720p + lazy 1080p/AV1"],
+      "commonOmissions": ["Storage cost of multiple unviewed codecs"],
+      "minimumEvidence": "Wrap-up trade-off, downside, and alternative.",
+      "followUpFocus": "Ask which rendition you'd drop first to halve storage cost."
+    }
+  ],
+  "nextPracticeSlugs": ["media-thumbnails", "chat-messaging"]
+}

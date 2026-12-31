@@ -1,0 +1,315 @@
+{
+  "slug": "key-value-store",
+  "version": 1,
+  "policyVersion": 1,
+  "rubricVersion": 1,
+  "published": true,
+  "lifecycleStatus": "published",
+  "sortOrder": 5,
+  "title": "Partitioned key-value store for config",
+  "difficulty": "intermediate",
+  "estimatedMinutes": 45,
+  "topics": ["storage", "reliability"],
+  "summary": "Design a distributed key-value store supporting consistent hashing, tunable quorum reads/writes, replication, and graceful node failover.",
+  "brief": "An infrastructure team needs a highly available distributed key-value store for feature flags, routing configs, and small service metadata blobs that must stay writable and readable even when individual storage nodes restart or fail.",
+  "startingInstructions": "Clarify consistency expectations (strong vs. tunable eventual), value size, and node-failure tolerances before picking partitioning and replication.",
+  "candidateGoals": [
+    "Partition keys evenly across nodes using consistent hashing with virtual nodes",
+    "Replicate data across distinct failure domains with tunable quorum (N, W, R)",
+    "Resolve concurrent write conflicts explicitly (vector clocks or LWW trade-offs)",
+    "Handle temporary node outages and recovery via hinted handoff and anti-entropy"
+  ],
+  "stages": [
+    {
+      "id": "brief_clarify",
+      "title": "Brief & clarify",
+      "goal": "Confirm key/value sizes, throughput, availability vs. consistency target, and failure model.",
+      "prompt": "Ask clarifying questions about scale, object sizes, read/write consistency requirements, and acceptable node failures.",
+      "skipAllowed": true,
+      "checklist": [
+        "Confirm total data size, key count, and read/write QPS",
+        "Clarify CAP preference (high availability vs. linearizability)",
+        "Confirm replication factor / failure domain tolerance",
+        "Ask if range scans or multi-key transactions are needed"
+      ],
+      "starterQuestions": [
+        "What is the total dataset size, max value size, and read/write throughput?",
+        "Do callers require strict linearizable reads, or tunable eventual consistency (W + R > N)?",
+        "Are multi-key transactions or secondary indexes required?"
+      ],
+      "exampleFormat": {
+        "label": "Example checkpoint structure",
+        "lines": [
+          "API scope: GET(k), PUT(k, v, ctx), DELETE(k) — no joins/scans",
+          "Scale: [dataset TB, value <= 64 KB, read/write QPS]",
+          "Model: AP with tunable quorums (N=3, W=2, R=2)"
+        ]
+      },
+      "tip": "Explicitly state whether you're designing a leaderless quorum store (Dynamo-style) or Raft-replicated shards."
+    },
+    {
+      "id": "interfaces_data",
+      "title": "Interfaces & data",
+      "goal": "Define GET/PUT/DELETE contracts, versioning metadata, and local storage engine.",
+      "prompt": "Define the key-value API, version metadata for conflict resolution, and on-disk storage layout (e.g., LSM tree / WAL + SSTables).",
+      "skipAllowed": true,
+      "checklist": [
+        "Include context/version token on PUT/GET for conflict detection",
+        "Explain durable local write path (WAL + memtable + SSTables or B-tree)",
+        "Specify tombstones for DELETE propagation"
+      ],
+      "starterQuestions": [
+        "Should conflicts be resolved by timestamps (LWW) or surfaced to clients via vector clocks?"
+      ],
+      "exampleFormat": {
+        "label": "Example checkpoint structure",
+        "lines": [
+          "APIs: GET(key) -> (val, versionCtx), PUT(key, val, versionCtx)",
+          "Storage: WAL + MemTable -> immutable SSTables + Bloom filter",
+          "Deletes: tombstone marker cleaned up after compaction grace window"
+        ]
+      },
+      "tip": "Explain why naive hard-deletes resurrect stale data when an offline replica returns."
+    },
+    {
+      "id": "high_level_design",
+      "title": "High-level design",
+      "goal": "Draw coordinator routing, consistent hash ring with vnodes, replica placement, and gossip.",
+      "prompt": "Sketch clients, coordinator nodes, hash ring partitions (with virtual nodes), and failure-domain-aware replication. Trace quorum PUT and GET.",
+      "skipAllowed": true,
+      "checklist": [
+        "Show consistent hashing with virtual nodes for even load balance",
+        "Replicate to distinct racks/AZs walking clockwise on the ring",
+        "Show coordinator issuing parallel W/R quorum calls",
+        "Show cluster membership & failure detection (gossip)"
+      ],
+      "starterQuestions": [
+        "How do coordinators learn quickly when a storage node joins or leaves?"
+      ],
+      "exampleFormat": {
+        "label": "Example checkpoint structure",
+        "lines": [
+          "Write: Client -> Coordinator -> N=3 replicas (ack after W=2)",
+          "Read: Client -> Coordinator -> R=2 replicas + read repair if stale",
+          "Ring: virtual nodes balance skew and smooth rebalancing"
+        ]
+      },
+      "tip": "Submitting your baseline reveals a replica-restart failover constraint."
+    },
+    {
+      "id": "deep_dive",
+      "title": "Deep dive",
+      "goal": "Keep writes/reads healthy during a replica restart and sync divergent state cleanly afterward.",
+      "prompt": "Adapt your design for the failing-node write failover and explain hinted handoff, read repair, anti-entropy Merkle trees, and overload guards.",
+      "skipAllowed": true,
+      "checklist": [
+        "Use sloppy quorum / hinted handoff to keep writes available during outage",
+        "Explain read repair for hot keys and Merkle-tree anti-entropy for cold keys",
+        "Explain how hinted handoff backlog drains safely without swamping the restarted node",
+        "Name concrete replication/divergence metrics"
+      ],
+      "starterQuestions": [
+        "How does a node avoid stale overwrites when replaying hints after restart?"
+      ],
+      "exampleFormat": {
+        "label": "Example checkpoint structure",
+        "lines": [
+          "During outage: Coordinator writes hint to fallback node (tagged with targetId)",
+          "After restart: throttled hint replay + Merkle tree diff for missed ranges",
+          "Metrics: hint backlog age, read-repair rate, p99 quorum latency"
+        ]
+      },
+      "tip": "Note that W + R > N does not guarantee strict linearizability during sloppy quorums or network partitions."
+    },
+    {
+      "id": "wrap_debrief",
+      "title": "Wrap & debrief",
+      "goal": "Compare leaderless quorums vs. consensus-replicated shards and state a downside.",
+      "prompt": "Summarize the main consistency vs. availability trade-off, name one real downside, and explain one reasonable alternative architecture.",
+      "skipAllowed": false,
+      "checklist": [
+        "State CAP/consistency vs. availability trade-off clearly",
+        "Name one downside (e.g., sibling conflicts or LWW silent loss)",
+        "Compare against a Raft/Paxos replicated alternative"
+      ],
+      "starterQuestions": [
+        "What workload shift would make you choose Raft shards instead?"
+      ],
+      "exampleFormat": {
+        "label": "Example checkpoint structure",
+        "lines": [
+          "Trade-off: leaderless quorum uptime vs. consensus linearizability",
+          "Downside: conflict reconciliation complexity (or LWW data loss)",
+          "Alternative: Raft-replicated shards per range (etcd/Spanner style)"
+        ]
+      },
+      "tip": "Submit this final checkpoint, then click Finish to receive your debrief."
+    }
+  ],
+  "facts": [
+    {
+      "id": "kv_volume",
+      "category": "volume",
+      "topics": ["volume", "scale", "qps", "size", "tb", "storage", "keys"],
+      "canonicalAnswer": "Store roughly 10 TB across 500M keys (values up to 64 KB). Peak load is 40,000 reads/sec and 10,000 writes/sec.",
+      "relatedStage": "brief_clarify",
+      "disclosurePolicy": "on_request"
+    },
+    {
+      "id": "kv_consistency",
+      "category": "consistency",
+      "topics": ["consistency", "cap", "strong", "eventual", "quorum", "linearizable"],
+      "canonicalAnswer": "High availability during single-node restarts is a top priority. Tunable quorum (N=3, W=2, R=2) or Raft-per-shard are both valid if you explain the trade-off.",
+      "relatedStage": "brief_clarify",
+      "disclosurePolicy": "open_choice"
+    },
+    {
+      "id": "kv_latency",
+      "category": "latency",
+      "topics": ["latency", "p99", "sla", "ms", "speed"],
+      "canonicalAnswer": "Target < 10 ms p99 for reads and < 20 ms p99 for quorum writes inside a single region.",
+      "relatedStage": "brief_clarify",
+      "disclosurePolicy": "on_request"
+    },
+    {
+      "id": "kv_scope",
+      "category": "scope",
+      "topics": ["sql", "join", "transaction", "secondary index", "range scan", "acid"],
+      "canonicalAnswer": "Multi-key ACID transactions, SQL queries, and secondary indexes are outside the brief.",
+      "relatedStage": "brief_clarify",
+      "disclosurePolicy": "out_of_scope"
+    },
+    {
+      "id": "kv_failures",
+      "category": "reliability",
+      "topics": ["failure", "az", "rack", "zone", "replication", "durability"],
+      "canonicalAnswer": "Data must survive loss of an entire server or rack; distribute replicas across distinct availability zones.",
+      "relatedStage": "high_level_design",
+      "disclosurePolicy": "on_request"
+    }
+  ],
+  "constraints": [
+    {
+      "id": "replica_restart_failover",
+      "eligibleAfterStage": "high_level_design",
+      "title": "One replica node restarts during heavy write failover",
+      "displayText": "A storage node holding a primary vnode range crashes and restarts for 15 minutes during a peak config push. Writes must continue succeeding, and once the node returns it must catch up without serving stale values or getting flooded by repair traffic.",
+      "expectedReasoning": "Keep writes available via remaining replicas / sloppy quorum + hinted handoff (or Raft leader election). Protect recovery via bounded hint storage + throttled replay, versioning/vector clocks so old hints don't clobber newer values, read repair + Merkle-tree anti-entropy for missed keys, and clear replication-lag/repair observability.",
+      "scoringAnchors": [
+        "Explains how writes survive the 15-minute outage without dropping availability",
+        "Uses versioned hints/sloppy quorum or Raft log catch-up cleanly",
+        "Protects restarted node with throttled replay + anti-entropy (Merkle tree)",
+        "Handles stale tombstones/conflicts and names concrete lag metrics"
+      ]
+    }
+  ],
+  "hints": {
+    "brief_clarify": [
+      { "id": "kv_bc_1", "order": 1, "text": "Clarify value sizes, read/write QPS, and availability vs. linearizability." },
+      { "id": "kv_bc_2", "order": 2, "text": "Confirm multi-key transactions and secondary indexes are out of scope." }
+    ],
+    "interfaces_data": [
+      { "id": "kv_id_1", "order": 1, "text": "Return a version token/vector clock on reads so writes can detect concurrent conflicts." },
+      { "id": "kv_id_2", "order": 2, "text": "Use tombstones for DELETE so an offline replica returning later doesn't resurrect deleted keys." }
+    ],
+    "high_level_design": [
+      { "id": "kv_hld_1", "order": 1, "text": "Use virtual nodes on the consistent hash ring so uneven hardware/key skew doesn't overload one server." },
+      { "id": "kv_hld_2", "order": 2, "text": "Ensure the N replicas for a key land in different failure domains (AZs/racks)." }
+    ],
+    "deep_dive": [
+      { "id": "kv_dd_1", "order": 1, "text": "Pair hinted handoff (short outages) with Merkle-tree anti-entropy (long outages/drift)." },
+      { "id": "kv_dd_2", "order": 2, "text": "Throttle hint replay when the node returns so repair doesn't starve live traffic." }
+    ],
+    "wrap_debrief": [
+      { "id": "kv_wd_1", "order": 1, "text": "Contrast leaderless quorums (high write uptime) with Raft/leader-based shards (simpler linearizability)." }
+    ]
+  },
+  "rubric": [
+    {
+      "id": "framing_priorities",
+      "title": "Framing and priorities",
+      "weight": 20,
+      "stages": ["brief_clarify"],
+      "anchors": {
+        "1": "Confuses KV design with SQL transactions or ignores failure tolerance.",
+        "2": "States basic APIs without addressing CAP trade-off or capacity math.",
+        "3": "Quantifies scale/value bounds, defines consistency/availability choice, and states non-goals.",
+        "4": "Connects 10 TB × N=3 storage math directly to shard count and failure domains."
+      },
+      "alternateApproaches": [
+        "Leaderless quorum (Dynamo-style) vs. leader-based Raft shards (etcd-style)"
+      ],
+      "commonOmissions": [
+        "Tombstone grace window for deleted keys",
+        "Replication multiplier in storage calculation"
+      ],
+      "minimumEvidence": "Volume, failure assumptions, and consistency posture.",
+      "followUpFocus": "Verify why they chose AP quorums vs. CP consensus."
+    },
+    {
+      "id": "partition_storage_engine",
+      "title": "Partitioning, replication and storage",
+      "weight": 30,
+      "stages": ["interfaces_data", "high_level_design"],
+      "anchors": {
+        "1": "Uses naive modulo hashing (`hash % N`) or keeps a single leader with no backup.",
+        "2": "Shows consistent hashing but misses virtual nodes, failure domains, or local durability.",
+        "3": "Uses consistent hashing with vnodes, failure-domain replication, quorum flow, and durable WAL/LSM or B-tree engine.",
+        "4": "Covers Bloom filters, SSTable compaction, gossip membership, and explicit conflict metadata."
+      },
+      "alternateApproaches": [
+        "LSM-tree (WAL + memtable + SSTables) for write-heavy",
+        "B-tree storage engine with write-ahead logging for predictable read tail latency"
+      ],
+      "commonOmissions": [
+        "Placing replicas in distinct availability zones",
+        "Local disk durability via WAL before acknowledging writes"
+      ],
+      "minimumEvidence": "Ring/partition diagram, quorum flow, and local engine explanation.",
+      "followUpFocus": "Ask how adding one new node moves only ~1/N of keys."
+    },
+    {
+      "id": "failover_recovery",
+      "title": "Failover, catch-up and conflict repair",
+      "weight": 35,
+      "stages": ["deep_dive"],
+      "anchors": {
+        "1": "Drops writes during replica downtime or returns permanently stale reads after restart.",
+        "2": "Mentions replication catch-up loosely without hints, anti-entropy, or throttling.",
+        "3": "Explains hinted handoff/sloppy quorum (or Raft catch-up), read repair + Merkle trees, and throttled recovery.",
+        "4": "Details bounded hint TTL/disk caps, versioned conflict safety during replay, and replica-lag/divergence metrics."
+      },
+      "alternateApproaches": [
+        "Leaderless hinted handoff + read repair + Merkle trees",
+        "Raft log truncation + snapshot transfer on prolonged follower lag"
+      ],
+      "commonOmissions": [
+        "Rate-limiting recovery replay on a freshly booted node",
+        "Divergent key writes during sloppy quorum / split-brain"
+      ],
+      "minimumEvidence": "Updated board/walkthrough for the 15-minute replica outage and recovery.",
+      "followUpFocus": "Ask how cold keys that nobody reads get repaired after the node returns."
+    },
+    {
+      "id": "communication_tradeoffs",
+      "title": "Communication and trade-offs",
+      "weight": 15,
+      "stages": ["wrap_debrief"],
+      "anchors": {
+        "1": "No real trade-off discussed.",
+        "2": "Generic CAP buzzwords without connecting to design.",
+        "3": "States main trade-off, one real downside, and a viable alternative.",
+        "4": "Explains exact workload trigger for switching between LWW, vector clocks, and Raft."
+      },
+      "alternateApproaches": [
+        "LWW (simple, risks silent clock-skew loss) vs. vector clocks (safe, client merge burden)"
+      ],
+      "commonOmissions": [
+        "Clock skew risk in Last-Write-Wins"
+      ],
+      "minimumEvidence": "Wrap-up checkpoint with trade-off, downside, and alternative.",
+      "followUpFocus": "Ask what operational burden their chosen consistency model creates."
+    }
+  ],
+  "nextPracticeSlugs": ["rate-limiter", "metrics-alerting"]
+}

@@ -49,11 +49,14 @@ type TranscribeResponse struct {
 
 // CapabilitiesResponse reports server-side AI feature availability to authenticated clients.
 type CapabilitiesResponse struct {
-	AIEnabled         bool   `json:"aiEnabled"`
-	STTEnabled        bool   `json:"sttEnabled"`
-	NibEnabled        bool   `json:"nibEnabled"`
-	PlaygroundEnabled bool   `json:"playgroundEnabled,omitempty"`
-	AIProvider        string `json:"aiProvider,omitempty"`
+	AIEnabled          bool     `json:"aiEnabled"`
+	STTEnabled         bool     `json:"sttEnabled"`
+	NibEnabled         bool     `json:"nibEnabled"`
+	PlaygroundEnabled  bool     `json:"playgroundEnabled,omitempty"`
+	InterviewEnabled   bool     `json:"interviewEnabled,omitempty"`
+	InterviewModes     []string `json:"interviewModes,omitempty"`
+	AIProvider         string   `json:"aiProvider,omitempty"`
+	PlaygroundProvider string   `json:"playgroundProvider,omitempty"`
 }
 
 // SniffAudioFormat verifies the container signature from leading magic bytes

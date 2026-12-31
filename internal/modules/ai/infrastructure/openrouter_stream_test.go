@@ -3,6 +3,7 @@ package infrastructure
 import (
 	"errors"
 	"github.com/drawbit/backend/internal/modules/ai/domain"
+	appErrors "github.com/drawbit/backend/pkg/errors"
 	"io"
 	"strings"
 	"testing"
@@ -121,5 +122,65 @@ func TestReadChatStream_RejectsEmptyStopAndExcessTools(t *testing.T) {
 	excess := strings.NewReader(`data: {"choices":[{"delta":{"tool_calls":[{"index":9,"id":"c","function":{"name":"x","arguments":"{}"}}]}}]}` + "\n\n")
 	if _, err := readChatStream(excess, func(domain.ProviderStreamEvent) error { return nil }); err == nil {
 		t.Fatal("expected out-of-range tool index to fail")
+	}
+}
+
+func TestReadChatStream_ClassifiesErrorFrame(t *testing.T) {
+	cases := []struct {
+		name       string
+		frame      string
+		wantStatus int
+		wantReason string
+		wantCode   string
+	}{
+		{
+			name:       "groq tool_use_failed",
+			frame:      `data: {"error":{"message":"Tool call validation failed: private detail","type":"invalid_request_error","code":"tool_use_failed","status_code":400}}` + "\n\n",
+			wantStatus: 400,
+			wantReason: "http_400_tool_use_failed",
+			wantCode:   domain.CodeProviderError,
+		},
+		{
+			name:       "numeric 429 quota",
+			frame:      `data: {"error":{"message":"rate limit","code":429}}` + "\n\n",
+			wantStatus: 429,
+			wantReason: "http_429",
+			wantCode:   domain.CodeProviderQuota,
+		},
+		{
+			name:       "service unavailable 503",
+			frame:      `data: {"error":{"code":"service_unavailable","status_code":503}}` + "\n\n",
+			wantStatus: 503,
+			wantReason: "http_503_service_unavailable",
+			wantCode:   domain.CodeProviderError,
+		},
+		{
+			name:       "message only frame",
+			frame:      `data: {"error":{"message":"private"}}` + "\n\n",
+			wantStatus: 0,
+			wantReason: "upstream_error_frame",
+			wantCode:   domain.CodeProviderError,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := readChatStream(strings.NewReader(tc.frame), func(domain.ProviderStreamEvent) error { return nil })
+			var provErr *domain.ProviderError
+			if !errors.As(err, &provErr) {
+				t.Fatalf("expected *domain.ProviderError, got %T (%v)", err, err)
+			}
+			var appErr *appErrors.AppError
+			if !errors.As(provErr.AppErr, &appErr) {
+				t.Fatalf("expected *appErrors.AppError inside ProviderError, got %T (%v)", provErr.AppErr, provErr.AppErr)
+			}
+			if provErr.StatusCode != tc.wantStatus || provErr.Reason != tc.wantReason || appErr.Code != tc.wantCode {
+				t.Fatalf("got status=%d reason=%q code=%q; want status=%d reason=%q code=%q",
+					provErr.StatusCode, provErr.Reason, appErr.Code,
+					tc.wantStatus, tc.wantReason, tc.wantCode)
+			}
+			if strings.Contains(appErr.Message, "private") {
+				t.Fatalf("error message leaked upstream text: %q", appErr.Message)
+			}
+		})
 	}
 }

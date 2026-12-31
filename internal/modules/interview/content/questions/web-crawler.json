@@ -1,0 +1,261 @@
+{
+  "slug": "web-crawler",
+  "version": 1,
+  "policyVersion": 1,
+  "rubricVersion": 1,
+  "published": true,
+  "lifecycleStatus": "published",
+  "sortOrder": 10,
+  "title": "Polite web crawler for a docs index",
+  "difficulty": "intermediate",
+  "estimatedMinutes": 40,
+  "topics": ["async", "storage"],
+  "summary": "Design a distributed crawler with URL frontier politeness, deduplication, DNS caching, robots.txt compliance, and spider-trap defense.",
+  "brief": "A developer search engine crawls public documentation sites starting from a seed list to extract and store clean HTML/text pages for downstream indexing. Design the distributed crawler frontier, fetchers, deduplication, and politeness controls.",
+  "startingInstructions": "Focus on crawling politely (per-host concurrency and rate limits), avoiding duplicate work, and isolating infinite or malicious URLs.",
+  "candidateGoals": [
+    "Design a URL frontier that balances priority with strict per-host politeness",
+    "Deduplicate URLs and identical page content efficiently at scale",
+    "Respect robots.txt, cache DNS lookups, and handle network timeouts cleanly",
+    "Defend against spider traps (infinite dynamic URLs) without starving healthy sites"
+  ],
+  "stages": [
+    {
+      "id": "brief_clarify",
+      "title": "Brief & clarify",
+      "goal": "Confirm page scale, recrawl cadence, content types, and politeness rules.",
+      "prompt": "Ask clarifying questions about target page count, crawl window, HTML-only vs. JS rendering, and politeness expectations.",
+      "skipAllowed": true,
+      "checklist": [
+        "Confirm target pages per day/month and average page size",
+        "Ask whether headless browser JS rendering is needed",
+        "Confirm politeness (robots.txt + per-domain rate limit)",
+        "Confirm recrawl freshness expectations"
+      ],
+      "starterQuestions": [
+        "How many pages do we need to crawl per day, and what's the average page size?",
+        "Is static HTML fetching sufficient, or is JavaScript rendering required?",
+        "What politeness rules apply per domain?"
+      ],
+      "exampleFormat": {
+        "label": "Example checkpoint structure",
+        "lines": [
+          "Scale: [pages/day, average KB, raw storage/month]",
+          "Scope: static HTML + text extraction; robots.txt mandatory",
+          "Non-goals: ranking/search UI, JS headless rendering"
+        ]
+      },
+      "tip": "Politeness is what separates a good crawler from a distributed DoS tool."
+    },
+    {
+      "id": "interfaces_data",
+      "title": "Interfaces & data",
+      "goal": "Define frontier queues, URL normalization, content fingerprints, and robots/DNS cache.",
+      "prompt": "Explain URL normalization, URL-seen tracking (hash set / Bloom filter + persistent store), and content deduplication (checksum/SimHash).",
+      "skipAllowed": true,
+      "checklist": [
+        "Normalize URLs (lowercase host, strip fragments, sort query params)",
+        "Track visited URLs + content hash (SHA-256 or SimHash for near-duplicates)",
+        "Store robots.txt rules with TTL per host"
+      ],
+      "starterQuestions": [
+        "How should we handle exact vs. near-duplicate documentation pages (like version mirrors)?"
+      ],
+      "exampleFormat": {
+        "label": "Example checkpoint structure",
+        "lines": [
+          "Frontier: priority queues -> host-hash buckets (one active fetch per host/delay)",
+          "Dedupe: Bloom filter / KV seen-set (URL) + SHA-256/SimHash (content)"
+        ]
+      },
+      "tip": "A Bloom filter cuts RAM drastically, with a tiny false-positive rate you should explicitly call out."
+    },
+    {
+      "id": "high_level_design",
+      "title": "High-level design",
+      "goal": "Draw seed -> URL frontier (front priority + back politeness) -> fetchers + DNS -> parser -> dedupe -> blob store.",
+      "prompt": "Sketch the full crawl loop from seed URLs through the polite frontier, DNS resolver cache, fetch workers, HTML parser, link extractor, and raw page store.",
+      "skipAllowed": true,
+      "checklist": [
+        "Show separated front (priority) and back (per-host politeness) frontier queues",
+        "Include local/shared DNS cache to avoid bottlenecking fetchers",
+        "Close the loop: extracted links pass URL filter + dedupe before re-entering frontier"
+      ],
+      "starterQuestions": [
+        "How do we keep one fetcher worker from blocking on a slow host?"
+      ],
+      "exampleFormat": {
+        "label": "Example checkpoint structure",
+        "lines": [
+          "Loop: Frontier (priority -> host queues) -> Fetcher (+DNS/robots cache) -> Store -> Parser -> URL Filter -> Seen -> Frontier"
+        ]
+      },
+      "tip": "Submitting your baseline triggers an infinite-URL spider-trap constraint."
+    },
+    {
+      "id": "deep_dive",
+      "title": "Deep dive",
+      "goal": "Detect and isolate an infinite calendar spider trap without stalling healthy documentation hosts.",
+      "prompt": "Adapt your design to stop a host emitting infinite dynamic URLs while keeping crawl throughput healthy across other domains.",
+      "skipAllowed": true,
+      "checklist": [
+        "Cap URL length, path depth, query params, and per-host page budget",
+        "Detect repetitive patterns / near-duplicate content loops (SimHash)",
+        "Quarantine or deprioritize offending hosts so polite frontier stays clean",
+        "Name concrete metrics (pages/s, trap-dropped URLs, host politeness violations)"
+      ],
+      "starterQuestions": [
+        "How do we catch traps that generate unique content on every URL?"
+      ],
+      "exampleFormat": {
+        "label": "Example checkpoint structure",
+        "lines": [
+          "Guards: max URL length/depth, per-host crawl quota, cycle detection",
+          "Trap action: exponential slowdown / host quarantine + alert for allow/block review",
+          "Metrics: healthy host fetch rate, duplicate content %, quarantined hosts"
+        ]
+      },
+      "tip": "Even with content hashing, a calendar page with unique dates needs depth + per-host budget caps."
+    },
+    {
+      "id": "wrap_debrief",
+      "title": "Wrap & debrief",
+      "goal": "Summarize Bloom filter vs. exact seen-set trade-offs and a viable alternative.",
+      "prompt": "Summarize your hardest trade-off (memory vs. exact dedupe or freshness vs. politeness), one downside, and a viable alternative.",
+      "skipAllowed": false,
+      "checklist": [
+        "Name main trade-off clearly",
+        "State one concrete downside",
+        "Describe one viable alternative"
+      ],
+      "starterQuestions": [
+        "When does switching to persistent disk KV beat an in-memory Bloom filter?"
+      ],
+      "exampleFormat": {
+        "label": "Example checkpoint structure",
+        "lines": [
+          "Trade-off: Bloom filter RAM savings vs. tiny false-positive skips",
+          "Downside: occasional skipped legitimate doc page",
+          "Alternative: sharded RocksDB/KV exact URL table"
+        ]
+      },
+      "tip": "Submit this final checkpoint, then click Finish to receive your debrief."
+    }
+  ],
+  "facts": [
+    { "id": "wc_volume", "category": "volume", "topics": ["volume", "scale", "pages", "size", "bandwidth", "qps"], "canonicalAnswer": "Crawl 20M documentation pages per month (~8 pages/sec average, 50 pages/sec burst). Average HTML page is 100 KB.", "relatedStage": "brief_clarify", "disclosurePolicy": "on_request" },
+    { "id": "wc_politeness", "category": "politeness", "topics": ["polite", "robots", "rate", "limit", "delay", "crawl-delay"], "canonicalAnswer": "Strictly honor robots.txt and default to at most 1 request every 2 seconds per host unless Crawl-delay specifies longer.", "relatedStage": "brief_clarify", "disclosurePolicy": "on_request" },
+    { "id": "wc_js", "category": "scope", "topics": ["javascript", "js", "browser", "spa", "headless", "render"], "canonicalAnswer": "Static HTML fetching is sufficient for v1; headless JS rendering and search ranking/serving are out of scope.", "relatedStage": "brief_clarify", "disclosurePolicy": "out_of_scope" },
+    { "id": "wc_safety", "category": "security", "topics": ["ssrf", "private", "ip", "security", "dns", "rebinding", "redirect"], "canonicalAnswer": "Crawlers must block private/internal IP ranges (including after DNS resolution and HTTP redirects) to avoid SSRF.", "relatedStage": "interfaces_data", "disclosurePolicy": "open_choice" },
+    { "id": "wc_freshness", "category": "recrawl", "topics": ["recrawl", "freshness", "update", "etag", "sitemap"], "canonicalAnswer": "Re-check popular docs weekly and others monthly; conditional GET (ETag/Last-Modified) is encouraged.", "relatedStage": "brief_clarify", "disclosurePolicy": "on_request" }
+  ],
+  "constraints": [
+    {
+      "id": "infinite_calendar_spider_trap",
+      "eligibleAfterStage": "high_level_design",
+      "title": "A host serves infinite calendar URLs (spider trap)",
+      "displayText": "One popular site links to `/events/2026/12/29` -> 'next day' forever, generating millions of unique URLs and near-identical pages. Your frontier queue starts filling with that single host while healthy docs wait hours to be crawled.",
+      "expectedReasoning": "Keep healthy sites unaffected via per-host frontier queues + fair host scheduling (back queues). Stop the infinite loop using multi-layer defenses: URL length/depth/pattern caps, per-host page budget per cycle, content fingerprint/SimHash near-duplicate detection, dynamic slowdown/quarantine of offending host, and observability for trap drops + healthy crawl age.",
+      "scoringAnchors": [
+        "Explains why per-host back queues keep healthy domains moving",
+        "Adds URL depth/length/pattern limits and per-host crawl budgets",
+        "Uses content hashing/SimHash to detect near-duplicate pages",
+        "Quarantines offending host and tracks trap-drop/frontier-age metrics"
+      ]
+    }
+  ],
+  "hints": {
+    "brief_clarify": [
+      { "id": "wc_bc_1", "order": 1, "text": "Ask about page volume, average HTML size, and robots.txt politeness rules." },
+      { "id": "wc_bc_2", "order": 2, "text": "Clarify whether JS rendering is required or out of scope." }
+    ],
+    "interfaces_data": [
+      { "id": "wc_id_1", "order": 1, "text": "Normalize URLs before deduplicating (`#anchors`, trailing slashes, sorted query params)." },
+      { "id": "wc_id_2", "order": 2, "text": "Validate resolved IPs to block SSRF into private networks (even after redirects)." }
+    ],
+    "high_level_design": [
+      { "id": "wc_hld_1", "order": 1, "text": "Split the URL frontier into front (priority) and back (one queue per host with ready-at heap)." },
+      { "id": "wc_hld_2", "order": 2, "text": "Add a local/shared DNS cache—system DNS quickly becomes the #1 crawler bottleneck." }
+    ],
+    "deep_dive": [
+      { "id": "wc_dd_1", "order": 1, "text": "Combine max path depth/URL length with per-host page budgets to stop unique-URL traps." },
+      { "id": "wc_dd_2", "order": 2, "text": "Use SimHash to catch near-duplicate pages where only dates/tokens differ." }
+    ],
+    "wrap_debrief": [
+      { "id": "wc_wd_1", "order": 1, "text": "Contrast Bloom filter RAM savings against an exact sharded disk KV seen-set." }
+    ]
+  },
+  "rubric": [
+    {
+      "id": "framing_priorities",
+      "title": "Framing and priorities",
+      "weight": 20,
+      "stages": ["brief_clarify"],
+      "anchors": {
+        "1": "Ignores politeness, robots.txt, or crawl scale.",
+        "2": "Covers rough volume without politeness or scope boundaries.",
+        "3": "Quantifies pages/s & storage, states robots.txt/delay rules, and clarifies static HTML scope.",
+        "4": "Notes SSRF safety and conditional GET (ETag) bandwidth savings upfront."
+      },
+      "alternateApproaches": ["Sitemap-driven discovery alongside link crawling"],
+      "commonOmissions": ["DNS/SSRF protection", "Recrawl frequency vs. new URL discovery"],
+      "minimumEvidence": "Volume, politeness, and static-HTML scope assumptions.",
+      "followUpFocus": "Verify robots.txt and per-host delay expectations."
+    },
+    {
+      "id": "frontier_dedupe_pipeline",
+      "title": "Polite frontier, DNS and deduplication",
+      "weight": 30,
+      "stages": ["interfaces_data", "high_level_design"],
+      "anchors": {
+        "1": "Uses a single naive FIFO queue hitting hosts aggressively.",
+        "2": "Shows workers + store but misses per-host politeness queues, DNS cache, or dedupe.",
+        "3": "Uses priority + per-host frontier queues, DNS/robots caches, URL normalization, and URL/content deduplication.",
+        "4": "Details min-heap host scheduling, Bloom + persistent seen-set, SSRF-safe egress, and clean parsing isolation."
+      },
+      "alternateApproaches": [
+        "Priority + per-host back queues with ready-timestamp min-heap",
+        "Sharded DB/KV frontier partitioned by domain hash"
+      ],
+      "commonOmissions": ["DNS caching", "Sandboxing HTML parser against malicious payloads"],
+      "minimumEvidence": "Complete crawl-loop diagram and dedupe/frontier design.",
+      "followUpFocus": "Ask how two fetchers avoid hitting the same host simultaneously."
+    },
+    {
+      "id": "spider_trap_defense",
+      "title": "Spider-trap defense and isolation",
+      "weight": 35,
+      "stages": ["deep_dive"],
+      "anchors": {
+        "1": "Lets the calendar trap fill the frontier and starve healthy docs.",
+        "2": "Mentions max depth alone without per-host isolation or near-duplicate checks.",
+        "3": "Isolates offending host via per-host queues/quotas, caps URL depth/length, adds content-hash/SimHash checks, and names metrics.",
+        "4": "Combines dynamic pattern detection, host quarantine/backoff, healthy-host fairness guarantees, and alert thresholds."
+      },
+      "alternateApproaches": [
+        "Per-host crawl budgets + SimHash near-duplicate ratio trigger",
+        "Regex/structural URL-template entropy detection + manual quarantine review"
+      ],
+      "commonOmissions": ["Unique-content traps defeating exact SHA-256 hashing", "Disk/memory cap on frontier backlog"],
+      "minimumEvidence": "Constraint response stopping the infinite calendar trap.",
+      "followUpFocus": "Ask what catches a trap where every generated URL has slightly different text."
+    },
+    {
+      "id": "communication_tradeoffs",
+      "title": "Communication and trade-offs",
+      "weight": 15,
+      "stages": ["wrap_debrief"],
+      "anchors": {
+        "1": "No trade-off explained.",
+        "2": "Generic pros/cons.",
+        "3": "Names main trade-off, downside, and viable alternative.",
+        "4": "Explains Bloom false positives vs. exact storage cost concretely."
+      },
+      "alternateApproaches": ["In-memory Bloom filter vs. sharded RocksDB seen-set"],
+      "commonOmissions": ["Operational cost of quarantining false-positive hosts"],
+      "minimumEvidence": "Wrap-up trade-off, downside, and alternative.",
+      "followUpFocus": "Ask how you'd recover if a legitimate large docs site got auto-quarantined."
+    }
+  ],
+  "nextPracticeSlugs": ["metrics-alerting", "url-shortener"]
+}

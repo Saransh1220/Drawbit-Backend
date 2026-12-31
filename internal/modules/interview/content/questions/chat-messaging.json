@@ -1,0 +1,263 @@
+{
+  "slug": "chat-messaging",
+  "version": 1,
+  "policyVersion": 1,
+  "rubricVersion": 1,
+  "published": true,
+  "lifecycleStatus": "published",
+  "sortOrder": 11,
+  "title": "Direct & group chat with read receipts",
+  "difficulty": "advanced",
+  "estimatedMinutes": 50,
+  "topics": ["realtime", "storage"],
+  "summary": "Design low-latency 1:1 and group messaging with multi-device sync, delivery/read receipts, presence, and out-of-order reconnect catch-up.",
+  "brief": "A global messaging app supports 1:1 chats and small groups (up to 500 members) with sent/delivered/read receipts, online presence, and multi-device sync. Users frequently go offline on mobile networks and reconnect later expecting consistent history without duplicates.",
+  "startingInstructions": "Separate stateful connection gateways from stateless chat services and durable message storage. Model per-conversation ordering explicitly.",
+  "candidateGoals": [
+    "Maintain stateful WebSocket sessions and route messages across gateways cleanly",
+    "Order messages deterministically per conversation and sync across multiple devices",
+    "Model compact delivery/read receipts without write storms in group chats",
+    "Recover safely from regional outages causing long out-of-order reconnect queues"
+  ],
+  "stages": [
+    {
+      "id": "brief_clarify",
+      "title": "Brief & clarify",
+      "goal": "Confirm scale, group size cap, receipt privacy, retention, and ordering guarantee.",
+      "prompt": "Ask clarifying questions about active users, group sizes, multi-device sync, E2E encryption scope, and receipt semantics.",
+      "skipAllowed": true,
+      "checklist": [
+        "Confirm DAU, messages/sec, and max group size",
+        "Clarify per-conversation ordering vs. global ordering",
+        "Confirm sent/delivered/read receipt semantics + privacy opt-out",
+        "Ask about multi-device sync and offline reconnect catch-up"
+      ],
+      "starterQuestions": [
+        "What is the maximum group size and daily message volume?",
+        "Do users have multiple active devices, and can read receipts be disabled?",
+        "Is end-to-end encryption in scope for v1, or conceptual only?"
+      ],
+      "exampleFormat": {
+        "label": "Example checkpoint structure",
+        "lines": [
+          "Scale: [DAU, msgs/s, group <= 500 members]",
+          "Order: per-conversation monotonic sequence ID",
+          "Receipts: sent / delivered / read (respecting privacy flag)"
+        ]
+      },
+      "tip": "Using a monotonic per-conversation `seq` ID instead of wall-clock timestamps makes reconnect sync trivial."
+    },
+    {
+      "id": "interfaces_data",
+      "title": "Interfaces & data",
+      "goal": "Define WebSocket/HTTP events, message schema, client idempotency key, and high-watermark receipts.",
+      "prompt": "Outline message send, ack, sync-since-cursor, and receipt contracts. Explain how watermarks replace storing 500 rows per group message.",
+      "skipAllowed": true,
+      "checklist": [
+        "Include `clientMessageId` for send idempotency across mobile retries",
+        "Assign server monotonic `seq` per `conversationId`",
+        "Store read receipts as per-`(conversationId, userId)` `lastReadSeq` watermarks (not per-message fan-out)"
+      ],
+      "starterQuestions": [
+        "How should a reconnecting client ask only for messages it missed?"
+      ],
+      "exampleFormat": {
+        "label": "Example checkpoint structure",
+        "lines": [
+          "Events: send_msg(convId, clientMsgId, body), ack(msgId, seq), sync(convId, afterSeq)",
+          "Receipt: ConversationMember(convId, userId, lastDeliveredSeq, lastReadSeq)"
+        ]
+      },
+      "tip": "High-watermark receipts turn O(members × messages) updates into O(1) monotonic MAX updates."
+    },
+    {
+      "id": "high_level_design",
+      "title": "High-level design",
+      "goal": "Draw chat gateways, session directory, message service, durable partitioned store, push fallback, and presence.",
+      "prompt": "Sketch mobile/desktop clients, stateful WebSocket gateways, connection router/session map, message store, async fan-out/push service, and presence store.",
+      "skipAllowed": true,
+      "checklist": [
+        "Terminate persistent WebSockets on horizontally scaled stateful gateways",
+        "Map `userId -> deviceId -> gatewayNode` in a fast session directory",
+        "Persist messages durably before routing and sending `sent` ack",
+        "Trigger mobile push notifications when recipient devices are offline"
+      ],
+      "starterQuestions": [
+        "How should presence heartbeats stay cheap at tens of millions of concurrent connections?"
+      ],
+      "exampleFormat": {
+        "label": "Example checkpoint structure",
+        "lines": [
+          "Send: Client -> WS Gateway -> Chat API -> Message Store (assign seq) -> ack",
+          "Deliver: Fan-out -> Session directory -> recipient WS Gateway (or Push service if offline)"
+        ]
+      },
+      "tip": "Submitting your baseline triggers a regional reconnect-storm constraint."
+    },
+    {
+      "id": "deep_dive",
+      "title": "Deep dive",
+      "goal": "Survive a regional outage with millions of reconnecting devices and out-of-order queued updates.",
+      "prompt": "Adapt your design for massive reconnects, jittered backoff, cursor catch-up, out-of-order receipt updates, and degraded presence.",
+      "skipAllowed": true,
+      "checklist": [
+        "Prevent reconnect thundering herd (exponential backoff + jitter, connection admission rate limits)",
+        "Catch up via bounded paginated HTTP/WS `sync(afterSeq)` instead of replaying raw buffers blind",
+        "Ensure receipt watermarks update strictly via monotonic `MAX(current, incoming)` so out-of-order events never regress",
+        "Shed/throttle non-essential presence updates during storm; track reconnect queue depth & sync p99"
+      ],
+      "starterQuestions": [
+        "What if a user receives a read receipt before the message payload finishes syncing?"
+      ],
+      "exampleFormat": {
+        "label": "Example checkpoint structure",
+        "lines": [
+          "Reconnect: jittered backoff + gateway admission cap -> delta sync by seq",
+          "Order safety: idempotent clientMsgId + monotonic MAX(lastReadSeq) + privacy gate",
+          "Shedding: pause typing/presence fan-out while core messaging recovers"
+        ]
+      },
+      "tip": "Clients merge by `seq` and never let a delayed `delivered` overwrite `read`."
+    },
+    {
+      "id": "wrap_debrief",
+      "title": "Wrap & debrief",
+      "goal": "Summarize receipt watermark vs. per-message status and WebSocket vs. polling trade-offs.",
+      "prompt": "Summarize your hardest trade-off, one downside accepted, and a viable alternative approach.",
+      "skipAllowed": false,
+      "checklist": [
+        "State main scaling/consistency trade-off",
+        "Name one concrete downside",
+        "Name one viable alternative"
+      ],
+      "starterQuestions": [
+        "When would a group require per-message read receipts instead of a single watermark?"
+      ],
+      "exampleFormat": {
+        "label": "Example checkpoint structure",
+        "lines": [
+          "Trade-off: high-watermark receipts (fast, tiny) vs. exact per-message audit rows",
+          "Downside: less granular if a user jumps over gaps without marking all prior",
+          "Alternative: hybrid watermarks + exact list only for small groups"
+        ]
+      },
+      "tip": "Submit this final checkpoint, then click Finish to receive your debrief."
+    }
+  ],
+  "facts": [
+    { "id": "cm_volume", "category": "volume", "topics": ["volume", "dau", "messages", "qps", "connections", "scale"], "canonicalAnswer": "100M DAU, ~20M peak concurrent connections, and ~100,000 messages/second across 1:1 and group chats.", "relatedStage": "brief_clarify", "disclosurePolicy": "on_request" },
+    { "id": "cm_groups", "category": "groups", "topics": ["group", "size", "members", "max", "fanout"], "canonicalAnswer": "Groups hold up to 500 members. Multi-device sync supports up to 4 linked devices per account.", "relatedStage": "brief_clarify", "disclosurePolicy": "on_request" },
+    { "id": "cm_privacy", "category": "privacy", "topics": ["privacy", "receipt", "disable", "opt-out", "read", "seen"], "canonicalAnswer": "Users can disable read receipts globally; if disabled, their read updates must not be broadcast to senders.", "relatedStage": "interfaces_data", "disclosurePolicy": "on_request" },
+    { "id": "cm_latency", "category": "latency", "topics": ["latency", "sla", "speed", "delivery", "ms"], "canonicalAnswer": "Online recipients should receive messages within 500 ms p95; durable history retention is indefinite unless deleted by the user.", "relatedStage": "brief_clarify", "disclosurePolicy": "on_request" },
+    { "id": "cm_scope", "category": "scope", "topics": ["voice", "video", "call", "webrtc", "stories", "status"], "canonicalAnswer": "Voice/video calling and ephemeral stories are out of scope—focus on text messaging, receipts, sync, and presence.", "relatedStage": "brief_clarify", "disclosurePolicy": "out_of_scope" }
+  ],
+  "constraints": [
+    {
+      "id": "regional_reconnect_storm",
+      "eligibleAfterStage": "high_level_design",
+      "title": "Regional interruption triggers huge out-of-order reconnect queues",
+      "displayText": "A regional network interruption disconnects 5 million mobile users for 12 minutes. When connectivity returns, millions reconnect simultaneously and replay delayed message sends, delivery acks, and read receipts out of order.",
+      "expectedReasoning": "Absorb the thundering herd with client jittered exponential backoff + gateway admission limits. Recover state via cursor-based `sync(conversationId, afterSeq)` pagination rather than blindly pushing huge queues on connect. Enforce monotonic `MAX` updates on receipt watermarks (never regress `read -> delivered`), deduplicate retried sends via `clientMessageId`, shed typing/presence chatter temporarily, and monitor reconnect rate, queue age, and sync p99.",
+      "scoringAnchors": [
+        "Protects gateways from thundering-herd reconnect spikes (jitter + admission)",
+        "Uses cursor-based delta sync (`afterSeq`) rather than unbounded server buffers",
+        "Preserves receipt/message ordering under out-of-order delivery (monotonic MAX + clientMsgId dedupe)",
+        "Sheds low-priority traffic (presence/typing) and tracks sync lag metrics"
+      ]
+    }
+  ],
+  "hints": {
+    "brief_clarify": [
+      { "id": "cm_bc_1", "order": 1, "text": "Ask about max group size, multi-device support, and read-receipt privacy rules." },
+      { "id": "cm_bc_2", "order": 2, "text": "Confirm per-conversation ordering (vs. global ordering)." }
+    ],
+    "interfaces_data": [
+      { "id": "cm_id_1", "order": 1, "text": "Use a monotonic `seq` per conversation + `clientMessageId` for safe mobile retries." },
+      { "id": "cm_id_2", "order": 2, "text": "Model read receipts as `lastReadSeq` watermarks per `(conversationId, userId)` instead of one row per recipient per message." }
+    ],
+    "high_level_design": [
+      { "id": "cm_hld_1", "order": 1, "text": "Write the message to durable storage BEFORE sending the `sent` ack or fanning out." },
+      { "id": "cm_hld_2", "order": 2, "text": "Keep a session map (`userId/deviceId -> gatewayNode`) plus push-notification fallback for offline devices." }
+    ],
+    "deep_dive": [
+      { "id": "cm_dd_1", "order": 1, "text": "Protect gateways with jittered reconnect backoff and paginated cursor delta sync (`afterSeq`)." },
+      { "id": "cm_dd_2", "order": 2, "text": "Update receipt watermarks monotonically (`GREATEST(old, new)`) so delayed acks never move receipts backward." }
+    ],
+    "wrap_debrief": [
+      { "id": "cm_wd_1", "order": 1, "text": "Contrast watermark receipts against per-message receipts for small vs. large groups." }
+    ]
+  },
+  "rubric": [
+    {
+      "id": "framing_priorities",
+      "title": "Framing and priorities",
+      "weight": 20,
+      "stages": ["brief_clarify"],
+      "anchors": {
+        "1": "Ignores connection scale, group fan-out, or receipt semantics.",
+        "2": "Covers basic messaging without multi-device or privacy nuance.",
+        "3": "Clarifies concurrency, 500-member groups, multi-device sync, per-conv ordering, and privacy toggle.",
+        "4": "Connects 20M concurrent sockets directly to gateway partitioning and storage volume."
+      },
+      "alternateApproaches": ["Per-conversation inbox vs. per-user inbox model"],
+      "commonOmissions": ["Read-receipt privacy opt-out", "Multiple devices per user"],
+      "minimumEvidence": "Scale, group cap, ordering, and privacy assumptions.",
+      "followUpFocus": "Check whether offline users still get notified."
+    },
+    {
+      "id": "realtime_storage_receipts",
+      "title": "Realtime routing, history and receipt model",
+      "weight": 30,
+      "stages": ["interfaces_data", "high_level_design"],
+      "anchors": {
+        "1": "Polls DB every second or writes 500 receipt rows per group message with no session router.",
+        "2": "Draws WebSockets and DB but leaves gateway routing, ordering, or receipts vague.",
+        "3": "Separates stateful WS gateways, session directory, durable message store with `seq`, push fallback, and watermark receipts.",
+        "4": "Handles `clientMessageId` dedupe, partition-by-conversationId, multi-device delivery, and privacy enforcement server-side."
+      },
+      "alternateApproaches": [
+        "Wide-column store partitioned by `(conversationId, bucket)` with monotonic seq",
+        "Sharded relational/document store with per-conversation sequence allocator"
+      ],
+      "commonOmissions": ["Authoritative server-side privacy filter on read receipts", "Idempotent retry key"],
+      "minimumEvidence": "WS routing diagram, message/receipt schema, and sync API.",
+      "followUpFocus": "Ask how a message reaches a user connected to a different gateway node."
+    },
+    {
+      "id": "reconnect_out_of_order_recovery",
+      "title": "Reconnect storm and out-of-order recovery",
+      "weight": 35,
+      "stages": ["deep_dive"],
+      "anchors": {
+        "1": "Drops offline messages or replays unbounded queues crashing gateways.",
+        "2": "Mentions retries or caching without jitter, delta sync, or out-of-order receipt safety.",
+        "3": "Adds jittered backoff + admission cap, cursor `afterSeq` sync, monotonic receipt updates, and presence shedding.",
+        "4": "Covers bounded catch-up paging, server-side priority (DMs over presence/typing), and storm SLIs."
+      },
+      "alternateApproaches": [
+        "Pull-based paginated `sync(afterSeq)` on reconnect",
+        "Hybrid lightweight notification ping + HTTP delta sync batching"
+      ],
+      "commonOmissions": ["Graceful shedding of typing/presence heartbeats", "Receipt state regression guard"],
+      "minimumEvidence": "Constraint response for the 5M reconnect storm and out-of-order queues.",
+      "followUpFocus": "Ask what happens if a delayed `delivered` packet arrives after `read`."
+    },
+    {
+      "id": "communication_tradeoffs",
+      "title": "Communication and trade-offs",
+      "weight": 15,
+      "stages": ["wrap_debrief"],
+      "anchors": {
+        "1": "No clear trade-off stated.",
+        "2": "Generic buzzwords.",
+        "3": "Names main trade-off, downside, and viable alternative.",
+        "4": "Explains per-conversation vs. per-user inbox storage trade-off accurately."
+      },
+      "alternateApproaches": ["Inbox-per-user vs. shared-conversation partition"],
+      "commonOmissions": ["Clock skew risk when ordering client events"],
+      "minimumEvidence": "Wrap-up trade-off, downside, and alternative.",
+      "followUpFocus": "Ask how read receipts would change for 10,000-member broadcast channels."
+    }
+  ],
+  "nextPracticeSlugs": ["collab-whiteboard", "social-feed"]
+}

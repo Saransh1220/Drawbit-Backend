@@ -105,6 +105,27 @@ OPENROUTER_JSON_MODE=json_schema
 - Encrypted replay payloads (5-minute TTL) use the existing `DRAWBIT_AT_REST_KEY_ID` / `DRAWBIT_AT_REST_KEY_B64` keyring when configured; minimal deduplication receipts stay for 24 hours.
 - See [docs/AI_OPENROUTER_CONTRACT.md](docs/AI_OPENROUTER_CONTRACT.md) for the frozen HTTP contract, limits, error codes, lock order, and rollback procedure.
 
+### Nib workflow settings
+
+Canvas, Playground, Interview, and Debrief use the global chat provider and model by default.
+Set the optional variables below to qualify or deploy a different route for one workflow.
+Each route uses the credentials already configured for its selected provider.
+
+| Workflow | Environment variable prefix |
+| --- | --- |
+| Canvas Nib | `AI_CANVAS` |
+| Design Playground | `AI_PLAYGROUND` |
+| Interview turns | `AI_INTERVIEW` |
+| Interview debrief | `AI_DEBRIEF` |
+
+Each prefix accepts `_PROVIDER` (`openrouter` or `groq`), `_MODEL`, `_MAX_TOKENS`, and `_TIMEOUT` (a Go duration such as `40s`).
+For example, `AI_PLAYGROUND_MODEL` selects a Playground model on the configured default provider.
+A provider override without a model uses that provider's global model. Canvas and Playground timeouts cover the provider call.
+Interview and Debrief timeouts cover the entire model tool loop. The existing logs include the configured route and prompt version for model-backed turns.
+
+Deploy the backend before FluxDraw when rolling out the structured Playground edit request. The backend still accepts the earlier prompt-based requests. Enable distinct Canvas and Playground providers after updating FluxDraw so the composer displays the correct provider. The Canvas composer has a 52-second client deadline.
+For a paired checkout, set `DRAWBIT_PLAYGROUND_PROFILE_CONTRACT` in FluxDraw to the absolute path of `internal/modules/ai/domain/playground_profiles.json` and run `npm run test -- src/services/playground/profileContract.test.ts` to verify that the simulator agrees with the validator and prompt contract.
+
 ## Tests and coverage
 
 Studio checkpoint pruning is disabled by default. For local testing with the matching

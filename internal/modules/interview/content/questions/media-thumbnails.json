@@ -1,0 +1,316 @@
+{
+  "slug": "media-thumbnails",
+  "version": 1,
+  "policyVersion": 1,
+  "rubricVersion": 1,
+  "published": true,
+  "lifecycleStatus": "published",
+  "sortOrder": 4,
+  "title": "Image upload & thumbnails for a marketplace",
+  "difficulty": "foundations",
+  "estimatedMinutes": 35,
+  "topics": ["async", "storage"],
+  "summary": "Design direct-to-object-storage uploads, idempotent async thumbnail generation, CDN serving, and surge resilience.",
+  "brief": "An online marketplace lets sellers upload product photos up to 20 MB. Buyers browse listings with fast small/medium/large thumbnails on mobile and desktop. Design image upload, derivative generation, status tracking, and CDN delivery.",
+  "startingInstructions": "Keep large binary bytes off your API servers where possible. Separate upload availability from background resizing work.",
+  "candidateGoals": [
+    "Avoid funneling multi-megabyte uploads through application servers (presigned URLs)",
+    "Track asset lifecycle states cleanly (pending, uploaded, processing, ready, failed)",
+    "Generate responsive thumbnails asynchronously and idempotently",
+    "Serve variants via CDN while keeping uploads fast during processing surges"
+  ],
+  "stages": [
+    {
+      "id": "brief_clarify",
+      "title": "Brief & clarify",
+      "goal": "Confirm upload rate, max size, variant sizes, read pattern, and SLA for thumbnails.",
+      "prompt": "Ask clarifying questions about image sizes, upload rates, required thumbnail sizes, moderation scope, and acceptable delay before thumbnails appear.",
+      "skipAllowed": true,
+      "checklist": [
+        "Confirm uploads/sec, max file size, and daily storage growth",
+        "Confirm how many derivative sizes/formats are needed",
+        "Ask how quickly thumbnails should be ready after upload",
+        "Clarify whether content moderation or EXIF stripping matters"
+      ],
+      "starterQuestions": [
+        "How many images are uploaded per second, and how many thumbnail sizes do we generate?",
+        "How quickly should thumbnails appear on a listing after upload?",
+        "Are malware scanning or automated moderation part of the v1 pipeline?"
+      ],
+      "exampleFormat": {
+        "label": "Example checkpoint structure",
+        "lines": [
+          "Uploads: [avg/peak/sec, up to 20 MB]",
+          "Derivatives: [3 sizes, e.g. 160px/600px/1200px, WebP/JPEG]",
+          "SLA: [upload immediate; thumbnails ready within ~30s p95]"
+        ]
+      },
+      "tip": "Separating upload confirmation from derivative completion prevents stalled forms."
+    },
+    {
+      "id": "interfaces_data",
+      "title": "Interfaces & data",
+      "goal": "Define upload authorization, completion notification, metadata schema, and variants.",
+      "prompt": "Outline the APIs for requesting an upload URL, checking asset status, and the data model for originals and derived sizes.",
+      "skipAllowed": true,
+      "checklist": [
+        "Use short-lived authorized upload URLs scoped to owner + content type + max bytes",
+        "Model immutable assetId and explicit state machine",
+        "Store object keys separately from CDN URL prefix",
+        "Ensure job idempotency keyed by (assetId, variantSpecVersion)"
+      ],
+      "starterQuestions": [
+        "Should sellers be allowed to replace an existing image in place or create a new version?"
+      ],
+      "exampleFormat": {
+        "label": "Example checkpoint structure",
+        "lines": [
+          "APIs: POST /media/upload-url, GET /media/{assetId}",
+          "Entities: MediaAsset(id, ownerId, rawKey, status, contentType), MediaVariant(assetId, size, key)",
+          "Idempotency: unique(assetId, variant) prevents duplicate writes"
+        ]
+      },
+      "tip": "Immutable object keys let CDNs cache thumbnails aggressively with zero invalidation pain."
+    },
+    {
+      "id": "high_level_design",
+      "title": "High-level design",
+      "goal": "Draw client direct upload, object event/queue trigger, worker pool, metadata DB, and CDN.",
+      "prompt": "Sketch upload, async derivative generation, and buyer read paths. Show where failures or corrupt files are handled.",
+      "skipAllowed": true,
+      "checklist": [
+        "Client uploads binary directly to object storage (never proxied through API)",
+        "Storage event / confirm step enqueues processing job durably",
+        "Stateless image workers write variants and update asset status",
+        "Buyers fetch immutable thumbnails straight from CDN"
+      ],
+      "starterQuestions": [
+        "How should corrupt images or decompression bombs be handled by workers?"
+      ],
+      "exampleFormat": {
+        "label": "Example checkpoint structure",
+        "lines": [
+          "Upload: Client -> API (presign) -> Object storage (raw bucket)",
+          "Process: Storage event -> Queue -> Worker -> Variants bucket + DB",
+          "Read: Buyer -> CDN -> Variants bucket"
+        ]
+      },
+      "tip": "Submitting your baseline triggers a processing-surge constraint."
+    },
+    {
+      "id": "deep_dive",
+      "title": "Deep dive",
+      "goal": "Keep uploads fast and prioritize small critical thumbnails during a giant-image surge.",
+      "prompt": "Adapt your board for the surge of huge images and explain backpressure, priority queues, fallback reads, and safety limits.",
+      "skipAllowed": true,
+      "checklist": [
+        "Keep upload API/presign completely isolated from saturated workers",
+        "Prioritize critical small/listing thumbnails ahead of large/archive variants",
+        "Limit worker memory/CPU per image (stream/pixel cap, poison-pill DLQ)",
+        "Show UI/CDN fallback (placeholder or safe on-demand resize) while backlog drains"
+      ],
+      "starterQuestions": [
+        "Should we keep generating all sizes eagerly or create rare sizes on demand?"
+      ],
+      "exampleFormat": {
+        "label": "Example checkpoint structure",
+        "lines": [
+          "Isolation: separate queues (small/hero fast lane vs. large/bulk lane)",
+          "Safety: pixel/dimension limit + max retries -> FAILED status + DLQ",
+          "Metrics: queue age by variant, worker OOMs, upload p99 latency"
+        ]
+      },
+      "tip": "Note how immutable asset IDs let you switch rare sizes to lazy CDN/edge transforms cleanly."
+    },
+    {
+      "id": "wrap_debrief",
+      "title": "Wrap & debrief",
+      "goal": "Compare eager pre-generation vs. on-demand transformation and name a downside.",
+      "prompt": "Summarize the biggest trade-off (e.g., eager vs. on-demand thumbnails), one accepted downside, and one viable alternative.",
+      "skipAllowed": false,
+      "checklist": [
+        "State main architectural trade-off",
+        "Name one concrete downside (storage cost vs. first-hit latency)",
+        "Describe one viable alternative"
+      ],
+      "starterQuestions": [
+        "When does on-demand resizing beat eager worker pipelines?"
+      ],
+      "exampleFormat": {
+        "label": "Example checkpoint structure",
+        "lines": [
+          "Trade-off: eager core sizes vs. lazy on-demand resize",
+          "Downside: extra storage and burst CPU for unused variants",
+          "Alternative: edge image transform cached immutably at CDN"
+        ]
+      },
+      "tip": "Submit this final checkpoint, then click Finish to receive your debrief."
+    }
+  ],
+  "facts": [
+    {
+      "id": "mt_volume",
+      "category": "volume",
+      "topics": ["volume", "upload", "traffic", "qps", "size", "mb", "storage"],
+      "canonicalAnswer": "Average 150 image uploads/second (bursts up to 600/s). Photos average 4 MB and cap at 20 MB; buyers trigger ~25,000 thumbnail reads/second.",
+      "relatedStage": "brief_clarify",
+      "disclosurePolicy": "on_request"
+    },
+    {
+      "id": "mt_variants",
+      "category": "requirements",
+      "topics": ["thumbnail", "size", "variant", "format", "webp", "resolution"],
+      "canonicalAnswer": "Generate three standard variants per photo: small (160px), medium (600px), and large (1200px) in modern web format (e.g., WebP) with stripped EXIF metadata.",
+      "relatedStage": "brief_clarify",
+      "disclosurePolicy": "on_request"
+    },
+    {
+      "id": "mt_sla",
+      "category": "latency",
+      "topics": ["sla", "latency", "ready", "time", "fast", "seconds"],
+      "canonicalAnswer": "Upload should acknowledge immediately once bytes reach object storage. Small/medium thumbnails should be ready within 30 seconds at p95.",
+      "relatedStage": "brief_clarify",
+      "disclosurePolicy": "on_request"
+    },
+    {
+      "id": "mt_safety",
+      "category": "security",
+      "topics": ["security", "virus", "malware", "exif", "bomb", "validation", "mime"],
+      "canonicalAnswer": "Validate MIME/magic bytes and cap pixel dimensions in workers to guard against decompression bombs. Full ML content moderation is outside v1 scope.",
+      "relatedStage": "interfaces_data",
+      "disclosurePolicy": "open_choice"
+    },
+    {
+      "id": "mt_video",
+      "category": "scope",
+      "topics": ["video", "transcoding", "streaming", "hls", "mp4"],
+      "canonicalAnswer": "Video uploads and transcoding are out of scope for this prompt—focus strictly on still product images.",
+      "relatedStage": "brief_clarify",
+      "disclosurePolicy": "out_of_scope"
+    }
+  ],
+  "constraints": [
+    {
+      "id": "large_image_worker_surge",
+      "eligibleAfterStage": "high_level_design",
+      "title": "A surge of huge images saturates derivative workers",
+      "displayText": "A bulk importer drops thousands of 18–20 MB high-resolution photos at once. Derivative worker CPU and memory max out and the queue backs up to 20 minutes—yet individual sellers must keep uploading and seeing listing thumbnails promptly.",
+      "expectedReasoning": "Ensure uploads stay unaffected via direct presigned URLs + decoupled storage. Split or prioritize queues (interactive single-seller uploads & small thumbnails vs. bulk import / large variants). Bound worker memory/pixel decoding, isolate poison pills to DLQ, autoscale workers by queue age, and offer safe fallback display (status indicator / placeholder / on-demand resize) during drain.",
+      "scoringAnchors": [
+        "Confirms uploads stay decoupled from saturated derivative workers",
+        "Introduces priority/fair lanes (seller vs. bulk or small vs. large variants)",
+        "Applies resource limits (pixel cap, memory budget, poison-pill DLQ)",
+        "Tracks queue age per lane and thumbnail-ready p95"
+      ]
+    }
+  ],
+  "hints": {
+    "brief_clarify": [
+      { "id": "mt_bc_1", "order": 1, "text": "Ask about average vs. max upload size and total derivative count per image." },
+      { "id": "mt_bc_2", "order": 2, "text": "Clarify whether buyers wait on thumbnails or can see a pending state briefly." }
+    ],
+    "interfaces_data": [
+      { "id": "mt_id_1", "order": 1, "text": "Use short-lived presigned URLs so 20 MB bodies never eat API server RAM or bandwidth." },
+      { "id": "mt_id_2", "order": 2, "text": "Key variants immutably by (assetId, variant, version) for safe retries and forever-caching at the CDN." }
+    ],
+    "high_level_design": [
+      { "id": "mt_hld_1", "order": 1, "text": "Keep raw uploads and processed public variants in distinct buckets/prefixes with strict access rules." },
+      { "id": "mt_hld_2", "order": 2, "text": "Trigger resizing from durable storage notifications or transactional enqueue—not fragile in-process goroutines." }
+    ],
+    "deep_dive": [
+      { "id": "mt_dd_1", "order": 1, "text": "Separate interactive seller uploads from bulk imports so one importer can't starve everyone's thumbnails." },
+      { "id": "mt_dd_2", "order": 2, "text": "Guard workers against decompression bombs with strict header pixel checks before full decode." }
+    ],
+    "wrap_debrief": [
+      { "id": "mt_wd_1", "order": 1, "text": "Compare eager pre-generation against on-demand CDN image resizing." }
+    ]
+  },
+  "rubric": [
+    {
+      "id": "framing_priorities",
+      "title": "Framing and priorities",
+      "weight": 20,
+      "stages": ["brief_clarify"],
+      "anchors": {
+        "1": "Treats 20 MB uploads as synchronous API resize calls.",
+        "2": "Mentions async resizing but skips storage/bandwidth math or thumbnail SLA.",
+        "3": "Quantifies upload throughput/storage, separates upload ack from async processing, and defines variant scope.",
+        "4": "Estimates daily raw + derivative storage and notes EXIF/safety scope explicitly."
+      },
+      "alternateApproaches": [
+        "Eager small/medium + lazy large variant strategy"
+      ],
+      "commonOmissions": [
+        "Stripping EXIF/GPS metadata for seller privacy",
+        "Upload vs. read bandwidth asymmetry"
+      ],
+      "minimumEvidence": "Clarified throughput, sizes, SLA, and async separation.",
+      "followUpFocus": "Check whether they accounted for 20 MB uploads at burst rate."
+    },
+    {
+      "id": "upload_storage_pipeline",
+      "title": "Upload, storage and idempotent pipeline",
+      "weight": 30,
+      "stages": ["interfaces_data", "high_level_design"],
+      "anchors": {
+        "1": "Proxies all image bytes through app servers or stores binaries inside the relational DB.",
+        "2": "Uses object storage but leaves duplicate job handling, lifecycle states, or CDN caching vague.",
+        "3": "Uses authorized direct uploads, durable event/queue handoff, idempotent variant generation, and CDN serving.",
+        "4": "Separates raw vs. public buckets, validates magic bytes/dimensions, and uses immutable CDN cache keys."
+      },
+      "alternateApproaches": [
+        "Object-storage event notification -> queue vs. explicit POST /complete outbox trigger",
+        "On-demand edge image transform proxy with immutable CDN cache"
+      ],
+      "commonOmissions": [
+        "Orphaned uploads when a seller closes the tab mid-listing",
+        "Magic-byte verification instead of trusting filename extension"
+      ],
+      "minimumEvidence": "Board showing direct upload, queue, workers, metadata store, and CDN.",
+      "followUpFocus": "Ask what happens if the same resize message is delivered twice."
+    },
+    {
+      "id": "surge_isolation_safety",
+      "title": "Surge isolation and worker safety",
+      "weight": 35,
+      "stages": ["deep_dive"],
+      "anchors": {
+        "1": "Single unprioritized queue where huge bulk images stall all uploads and thumbnails.",
+        "2": "Mentions autoscaling alone without memory caps, priority isolation, or bad-file handling.",
+        "3": "Keeps uploads healthy, isolates bulk/large work from small interactive thumbnails, caps worker resources, and tracks queue age.",
+        "4": "Adds fair per-seller scheduling, decompression-bomb protection, DLQ + retry policy, and clean fallback serving during backlog."
+      },
+      "alternateApproaches": [
+        "Priority lanes (interactive small vs. bulk/large)",
+        "Fair-queued processing combined with lazy edge resize for backlog relief"
+      ],
+      "commonOmissions": [
+        "Decompression-bomb memory limits before decode",
+        "Garbage-collecting incomplete/abandoned raw uploads"
+      ],
+      "minimumEvidence": "Adaptation for the 20 MB bulk surge with isolation and observability.",
+      "followUpFocus": "Ask how a single corrupt 20 MB image avoids crashing every worker in a loop."
+    },
+    {
+      "id": "communication_tradeoffs",
+      "title": "Communication and trade-offs",
+      "weight": 15,
+      "stages": ["wrap_debrief"],
+      "anchors": {
+        "1": "No clear trade-off explained.",
+        "2": "Generic statements detached from design.",
+        "3": "Summarizes main trade-off, one downside, and a viable alternative.",
+        "4": "Quantifies storage/compute cost trade-off between eager vs. on-demand variants."
+      },
+      "alternateApproaches": [
+        "Pre-generating popular sizes eagerly while transforming long-tail sizes lazily"
+      ],
+      "commonOmissions": [
+        "CDN egress vs. origin resizing CPU trade-off"
+      ],
+      "minimumEvidence": "Wrap-up checkpoint explaining decision, downside, and alternative.",
+      "followUpFocus": "Ask when they'd switch to on-demand edge resizing."
+    }
+  ],
+  "nextPracticeSlugs": ["video-streaming", "webhook-delivery"]
+}

@@ -1,0 +1,262 @@
+{
+  "slug": "notification-service",
+  "version": 1,
+  "policyVersion": 1,
+  "rubricVersion": 1,
+  "published": true,
+  "lifecycleStatus": "published",
+  "sortOrder": 7,
+  "title": "Multi-channel appointment reminders",
+  "difficulty": "intermediate",
+  "estimatedMinutes": 40,
+  "topics": ["async", "reliability"],
+  "summary": "Design scheduled multi-channel reminders (SMS, email, push) with deduplication, user preferences, rate limits, and provider failover.",
+  "brief": "A healthcare booking platform sends appointment reminders 24 hours and 1 hour before visits across SMS, email, and mobile push. Patients set channel preferences and quiet hours, and appointments can be rescheduled or canceled right before a reminder fires.",
+  "startingInstructions": "Model scheduling separately from channel dispatch, and check cancellation/preference freshness at send time.",
+  "candidateGoals": [
+    "Schedule time-based reminders durably across large daily peaks",
+    "Prevent duplicate reminders and respect cancellations/reschedules at send time",
+    "Enforce user preferences, quiet hours, and per-user/provider rate limits",
+    "Recover gracefully from a downstream SMS/email provider outage right before peak"
+  ],
+  "stages": [
+    {
+      "id": "brief_clarify",
+      "title": "Brief & clarify",
+      "goal": "Confirm channels, volume spikes, quiet hours, deduplication, and timeliness targets.",
+      "prompt": "Ask clarifying questions about daily reminders, top-of-the-hour bursts, channel preferences, and cancellation behavior.",
+      "skipAllowed": true,
+      "checklist": [
+        "Confirm daily reminder volume and top-of-hour burst peaks",
+        "Confirm supported channels (SMS, email, push) and fallback rules",
+        "Clarify quiet-hour rules and reschedule/cancellation freshness",
+        "Confirm acceptable delivery skew (e.g., ±1–2 min)"
+      ],
+      "starterQuestions": [
+        "How many reminders go out per day, and do they spike on the hour?",
+        "If SMS fails, should we fall back to email or retry SMS first?",
+        "How fresh must cancellations and quiet-hour preferences be when sending?"
+      ],
+      "exampleFormat": {
+        "label": "Example checkpoint structure",
+        "lines": [
+          "Volume: [daily reminders, peak burst at :00]",
+          "Channels: SMS, email, push + user preferences/quiet hours",
+          "Freshness: re-check appointment status right before dispatch"
+        ]
+      },
+      "tip": "Top-of-the-hour scheduling creates massive thundering herds unless jittered or bucketed."
+    },
+    {
+      "id": "interfaces_data",
+      "title": "Interfaces & data",
+      "goal": "Define scheduling, preference, cancellation, and delivery-log schemas with dedupe keys.",
+      "prompt": "Outline APIs and data models separating reminder schedules, user preferences, templates, and per-attempt delivery logs.",
+      "skipAllowed": true,
+      "checklist": [
+        "Include deterministic dedupe key (appointmentId + reminderType + revision)",
+        "Store appointment version/status so rescheduled reminders don't send stale times",
+        "Model per-user channel preferences + timezone-aware quiet hours"
+      ],
+      "starterQuestions": [
+        "Should each channel send independently or stop once one succeeds?"
+      ],
+      "exampleFormat": {
+        "label": "Example checkpoint structure",
+        "lines": [
+          "Entities: ReminderJob(id, apptId, apptRev, sendAt, status), UserPref(tz, quietHours, channels)",
+          "Dedupe: unique(apptId, apptRev, offset, channel)"
+        ]
+      },
+      "tip": "Timezone-aware quiet hours avoid waking patients at 3 AM."
+    },
+    {
+      "id": "high_level_design",
+      "title": "High-level design",
+      "goal": "Draw booking trigger, delayed scheduler, send-time validator, channel queues, workers, and provider adapters.",
+      "prompt": "Sketch appointment events -> scheduler -> per-channel dispatch queues -> workers -> SMS/email/push providers. Include preference & status checks.",
+      "skipAllowed": true,
+      "checklist": [
+        "Isolate per-channel queues (SMS, email, push) so one slow vendor can't block others",
+        "Re-check appointment status & preferences just before calling external provider",
+        "Persist delivery log & provider message IDs"
+      ],
+      "starterQuestions": [
+        "Should reminder jobs be stored in a partitioned DB time-index or a delayed broker?"
+      ],
+      "exampleFormat": {
+        "label": "Example checkpoint structure",
+        "lines": [
+          "Schedule: Booking service -> DB time-bucket table (indexed by sendAt, status)",
+          "Dispatch: Poller -> per-channel queues -> Workers (re-check appt + prefs) -> Providers"
+        ]
+      },
+      "tip": "Submitting your baseline triggers a provider-outage recovery constraint."
+    },
+    {
+      "id": "deep_dive",
+      "title": "Deep dive",
+      "goal": "Drain a post-outage backlog right before peak without violating stale-time, rate-limit, or duplicate rules.",
+      "prompt": "Adapt your design after an SMS provider outage clears just before a huge batch is due. Cover priority, TTL drop, pacing, and failover.",
+      "skipAllowed": true,
+      "checklist": [
+        "Prioritize imminent 1-hour reminders ahead of 24-hour reminders",
+        "Drop/suppress expired reminders (appointment already started or canceled)",
+        "Pace drain with provider rate limits + secondary failover vendor",
+        "Name concrete metrics (provider error %, reminder lag, suppressed/expired count)"
+      ],
+      "starterQuestions": [
+        "Is sending a '1 hour before' reminder 45 minutes late worse than suppressing it?"
+      ],
+      "exampleFormat": {
+        "label": "Example checkpoint structure",
+        "lines": [
+          "Priority: 1h urgent lane ahead of 24h lane + expire if now > apptStart",
+          "Pacing: token bucket matching provider TPS + secondary SMS provider failover",
+          "Metrics: delivery lag by offset, stale drops, opt-out violations (0)"
+        ]
+      },
+      "tip": "Every reminder needs a `validUntil` deadline so recovered workers never spam past appointments."
+    },
+    {
+      "id": "wrap_debrief",
+      "title": "Wrap & debrief",
+      "goal": "Summarize push vs. pull scheduling and single- vs. multi-provider trade-offs.",
+      "prompt": "Summarize your hardest trade-off, one downside you accepted, and one viable alternative approach.",
+      "skipAllowed": false,
+      "checklist": [
+        "State main trade-off clearly",
+        "Name one real downside (cost, lag, or complexity)",
+        "Describe one viable alternative"
+      ],
+      "starterQuestions": [
+        "What's the trade-off of integrating a backup SMS vendor before traffic requires it?"
+      ],
+      "exampleFormat": {
+        "label": "Example checkpoint structure",
+        "lines": [
+          "Trade-off: DB time-bucket scheduler vs. dedicated delayed message broker",
+          "Downside: polling coordination + lease complexity",
+          "Alternative: external managed cron/delay queue for low-volume tenants"
+        ]
+      },
+      "tip": "Submit this final checkpoint, then click Finish to receive your debrief."
+    }
+  ],
+  "facts": [
+    { "id": "ns_volume", "category": "volume", "topics": ["volume", "scale", "reminders", "burst", "rate", "daily"], "canonicalAnswer": "Send ~10M reminders/day across SMS, email, and push. Top-of-the-hour bursts reach 5,000 reminders/second.", "relatedStage": "brief_clarify", "disclosurePolicy": "on_request" },
+    { "id": "ns_channels", "category": "channels", "topics": ["channel", "sms", "email", "push", "fallback", "preference"], "canonicalAnswer": "Patients choose SMS, email, push, or any combination, plus timezone-aware quiet hours (e.g., no non-urgent SMS overnight).", "relatedStage": "brief_clarify", "disclosurePolicy": "on_request" },
+    { "id": "ns_cancel", "category": "freshness", "topics": ["cancel", "reschedule", "stale", "update", "change"], "canonicalAnswer": "If an appointment is canceled or moved, stale reminders must not go out.", "relatedStage": "interfaces_data", "disclosurePolicy": "on_request" },
+    { "id": "ns_sla", "category": "latency", "topics": ["sla", "late", "delay", "timing", "window", "jitter"], "canonicalAnswer": "1-hour reminders should arrive within ±2 minutes; 24-hour reminders within ±10 minutes. Never send a reminder after the appointment starts.", "relatedStage": "brief_clarify", "disclosurePolicy": "on_request" },
+    { "id": "ns_scope", "category": "scope", "topics": ["chat", "marketing", "campaign", "billing", "two-way"], "canonicalAnswer": "Two-way SMS conversations and promotional marketing campaigns are out of scope.", "relatedStage": "brief_clarify", "disclosurePolicy": "out_of_scope" }
+  ],
+  "constraints": [
+    {
+      "id": "provider_outage_clears_peak",
+      "eligibleAfterStage": "high_level_design",
+      "title": "An SMS outage clears 2 minutes before a huge batch is due",
+      "displayText": "The primary SMS vendor was down for 25 minutes and just recovered 2 minutes before the 9:00 AM appointment spike. You now have 300k overdue reminders colliding with 200k freshly due ones—and the vendor enforces a strict 1,000 msg/sec cap.",
+      "expectedReasoning": "Do not blast all 500k messages indiscriminately. Enforce `validUntil` expiry (drop reminders for appointments already started or canceled), prioritize imminent 1h visits over 24h ones, pace egress through a provider rate limiter (1,000/sec), optionally fail over overflow to a secondary SMS provider or email/push fallback per user prefs, and guarantee deduplication across retries.",
+      "scoringAnchors": [
+        "Drops expired/canceled reminders using send-time validity check (`validUntil`)",
+        "Prioritizes urgent 1h reminders over 24h backlog",
+        "Paces catch-up within 1,000 msg/sec provider cap (and/or uses secondary provider)",
+        "Prevents duplicate sends and tracks backlog age + dropped-stale counts"
+      ]
+    }
+  ],
+  "hints": {
+    "brief_clarify": [
+      { "id": "ns_bc_1", "order": 1, "text": "Ask about top-of-the-hour burst spikes and timeliness windows (1h vs. 24h reminders)." },
+      { "id": "ns_bc_2", "order": 2, "text": "Ask what happens if an appointment is canceled minutes before the send time." }
+    ],
+    "interfaces_data": [
+      { "id": "ns_id_1", "order": 1, "text": "Include `appointmentRevision` in your dedupe key so rescheduling invalidates the old reminder automatically." },
+      { "id": "ns_id_2", "order": 2, "text": "Give every reminder a `validUntil` timestamp so stale backlogs expire safely." }
+    ],
+    "high_level_design": [
+      { "id": "ns_hld_1", "order": 1, "text": "Split queues per channel (SMS, email, push) so an SMS outage never slows email or push." },
+      { "id": "ns_hld_2", "order": 2, "text": "Check appointment status and quiet hours just before calling the vendor—not only when scheduling." }
+    ],
+    "deep_dive": [
+      { "id": "ns_dd_1", "order": 1, "text": "Send 1-hour imminent reminders ahead of 24-hour backlog, and drop anything past `validUntil`." },
+      { "id": "ns_dd_2", "order": 2, "text": "Gate outbound worker throughput with a token bucket matching the provider's 1,000 msg/sec cap." }
+    ],
+    "wrap_debrief": [
+      { "id": "ns_wd_1", "order": 1, "text": "Discuss dual-provider failover vs. single-vendor simplicity and cost." }
+    ]
+  },
+  "rubric": [
+    {
+      "id": "framing_priorities",
+      "title": "Framing and priorities",
+      "weight": 20,
+      "stages": ["brief_clarify"],
+      "anchors": {
+        "1": "Treats all reminders as identical fire-and-forget jobs.",
+        "2": "Mentions channels without top-of-hour burst, staleness, or SLA nuance.",
+        "3": "Clarifies scale, channels, quiet hours, cancellation freshness, and timeliness windows.",
+        "4": "Separates urgent 1h vs. flexible 24h SLOs cleanly from the start."
+      },
+      "alternateApproaches": ["Jittering 24h reminders by ±5 min to smooth top-of-hour peaks"],
+      "commonOmissions": ["Timezone-aware quiet hours", "Never sending after appointment starts"],
+      "minimumEvidence": "Clarified bursts, channels, preferences, and cancellations.",
+      "followUpFocus": "Check whether they considered cancellation races."
+    },
+    {
+      "id": "scheduler_channel_isolation",
+      "title": "Scheduling, dedupe and channel isolation",
+      "weight": 30,
+      "stages": ["interfaces_data", "high_level_design"],
+      "anchors": {
+        "1": "Uses in-memory timers or puts all channels into one shared queue.",
+        "2": "Includes a queue and scheduler but misses dedupe keys, revision checks, or per-channel isolation.",
+        "3": "Models durable time-based scheduler, dedupe key with appointment revision, send-time checks, and isolated channel queues.",
+        "4": "Covers partitioned time buckets, lease recovery, provider adapters, and encrypted PII templates."
+      },
+      "alternateApproaches": [
+        "Relational time-bucket table + leased worker sweepers",
+        "Distributed timing-wheel / Kafka delayed topics + DB truth check"
+      ],
+      "commonOmissions": ["Re-checking preference/cancellation right before dispatch", "Dedupe key including appointmentRevision"],
+      "minimumEvidence": "Schema, dedupe key, and isolated channel-queue board.",
+      "followUpFocus": "Ask how a canceled appointment stops an already-enqueued reminder."
+    },
+    {
+      "id": "outage_drain_recovery",
+      "title": "Post-outage backlog and rate limits",
+      "weight": 35,
+      "stages": ["deep_dive"],
+      "anchors": {
+        "1": "Blasts all 500k queued messages at once into the 1,000/s vendor.",
+        "2": "Mentions rate limiting loosely without priority, expiry drops, or failover.",
+        "3": "Prioritizes urgent 1h lane, drops stale/canceled jobs via `validUntil`, paces at provider limit, and tracks lag metrics.",
+        "4": "Combines secondary vendor failover, preference-aware email/push fallback, and duplicate-safe idempotent dispatch."
+      },
+      "alternateApproaches": [
+        "Weighted priority queues + outbound rate limiter",
+        "Multi-provider router with circuit breaker + preference-respecting channel fallback"
+      ],
+      "commonOmissions": ["`validUntil` expiration cutoff", "Opt-out check before fallback channel"],
+      "minimumEvidence": "Adapted design for the 500k post-outage collision.",
+      "followUpFocus": "Ask which messages get sent first when the vendor cap is 1,000/sec."
+    },
+    {
+      "id": "communication_tradeoffs",
+      "title": "Communication and trade-offs",
+      "weight": 15,
+      "stages": ["wrap_debrief"],
+      "anchors": {
+        "1": "No trade-off explained.",
+        "2": "Generic pros/cons.",
+        "3": "Names main trade-off, one downside, and one alternative.",
+        "4": "Links multi-vendor cost/compliance burden to healthcare reliability needs."
+      },
+      "alternateApproaches": ["DB-backed scheduler vs. managed delay queue"],
+      "commonOmissions": ["Healthcare/PII handling with third-party SMS providers"],
+      "minimumEvidence": "Wrap-up trade-off, downside, and alternative.",
+      "followUpFocus": "Ask what downside comes from adding a fallback channel."
+    }
+  ],
+  "nextPracticeSlugs": ["webhook-delivery", "job-scheduler"]
+}

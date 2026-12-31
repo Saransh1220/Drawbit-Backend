@@ -12,9 +12,10 @@ import (
 )
 
 type fakePlaygroundGen struct {
-	resp      domain.ProviderResponse
-	err       error
-	seenTools []string
+	resp        domain.ProviderResponse
+	err         error
+	seenTools   []string
+	seenRequest domain.ProviderRequest
 }
 
 func (f *fakePlaygroundGen) Generate(context.Context, domain.ProviderRequest) (domain.ProviderResponse, error) {
@@ -22,6 +23,7 @@ func (f *fakePlaygroundGen) Generate(context.Context, domain.ProviderRequest) (d
 }
 
 func (f *fakePlaygroundGen) StreamTools(_ context.Context, req domain.ProviderRequest, emit func(domain.ProviderStreamEvent) error) (domain.ProviderResponse, error) {
+	f.seenRequest = req
 	f.seenTools = make([]string, 0, len(req.Tools))
 	for _, t := range req.Tools {
 		f.seenTools = append(f.seenTools, t.Name)
@@ -224,5 +226,52 @@ func TestStreamPlaygroundPatchSessionRestrictsToolsToPatchAndClarification(t *te
 		!strings.Contains(sysPrompt, "requestClass[default|read|write|payment|upload]") ||
 		!strings.Contains(sysPrompt, "Wire cache-aside forward only") {
 		t.Fatalf("expected patch system prompt to document cache@1/decision@1 ports, cache-aside rule, and requestClass enums, got %q", sysPrompt)
+	}
+}
+
+func TestStreamTypedPlaygroundEdit(t *testing.T) {
+	revision := 3
+	req := playgroundTestReq(domain.NibIntentPlayground)
+	req.Prompt = "Add a worker."
+	req.PlaygroundEdit = &domain.PlaygroundEditContext{
+		Revision: &revision,
+		Nodes:    []domain.PlaygroundComponentDef{{ID: "job-queue", Label: "Queue", ProfileRef: "queue@1"}},
+	}
+	for _, tc := range []struct {
+		name      string
+		tool      domain.ToolCall
+		wantError bool
+	}{
+		{"valid patch", domain.ToolCall{Name: domain.ToolProposePlaygroundPatch, Arguments: `{"baseRevision":3,"answer":"Add a worker.","reason":"Process jobs","operations":[{"op":"add_node","targetNodeId":"worker","label":"Worker","profileRef":"worker@1"}]}`}, false},
+		{"wrong revision", domain.ToolCall{Name: domain.ToolProposePlaygroundPatch, Arguments: `{"baseRevision":2,"answer":"Add a worker.","reason":"Process jobs","operations":[{"op":"add_node","targetNodeId":"worker","label":"Worker","profileRef":"worker@1"}]}`}, true},
+		{"missing revision", domain.ToolCall{Name: domain.ToolProposePlaygroundPatch, Arguments: `{"answer":"Add a worker.","reason":"Process jobs","operations":[{"op":"add_node","targetNodeId":"worker","label":"Worker","profileRef":"worker@1"}]}`}, true},
+		{"unoffered tool", domain.ToolCall{Name: domain.ToolProposeCheckoutPlayground, Arguments: `{"title":"Checkout","answer":"Try the simulation","queueCapacity":50,"workerProcessingDelayMs":100,"retryDelayMs":300,"maxAttempts":3}`}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			gen := &fakePlaygroundGen{resp: domain.ProviderResponse{ToolCalls: []domain.ToolCall{tc.tool}}}
+			store := &fakePlaygroundStore{}
+			cfg := playgroundTestConfig(true)
+			cfg.Playground = config.AIWorkflowConfig{Provider: config.AIProviderGroq, Model: "playground-model", MaxTokens: 1700}
+			svc := NewService(cfg, 10, gen, store, fakePlaygroundLimiter{})
+			result, err := svc.Stream(t.Context(), "user", req, func(StreamUpdate) error { return nil })
+			if got := strings.Join(gen.seenTools, ","); got != "propose_playground_patch,ask_clarification" {
+				t.Fatalf("tools = %s", got)
+			}
+			if gen.seenRequest.Provider != config.AIProviderGroq || gen.seenRequest.Model != "playground-model" || gen.seenRequest.MaxTokens != 1700 {
+				t.Fatalf("unexpected Playground routing: %s %s %d", gen.seenRequest.Provider, gen.seenRequest.Model, gen.seenRequest.MaxTokens)
+			}
+			if !strings.Contains(gen.seenRequest.UserPrompt, `"playgroundEdit":{"revision":3`) || !strings.Contains(gen.seenRequest.UserPrompt, `"prompt":"Add a worker."`) {
+				t.Fatalf("structured edit missing: %s", gen.seenRequest.UserPrompt)
+			}
+			if tc.wantError {
+				if err == nil || store.completed != 0 || store.failed != 1 {
+					t.Fatalf("expected a failed turn with no debit: %v, %+v", err, store)
+				}
+				return
+			}
+			if err != nil || store.completed != 1 || result.Response.Nib == nil || result.Response.Nib.PlaygroundPatch == nil {
+				t.Fatalf("expected completed patch: %+v, %v", result, err)
+			}
+		})
 	}
 }

@@ -3,6 +3,7 @@ package domain
 import (
 	"fmt"
 	"math"
+	"slices"
 	"strings"
 	"unicode/utf8"
 )
@@ -25,37 +26,6 @@ const (
 
 	maxPlaygroundParamNumber = 3_600_000
 )
-
-type playgroundPortSet struct {
-	In  map[string]bool
-	Out map[string]bool
-}
-
-var allowedPlaygroundProfiles = map[string]playgroundPortSet{
-	"workload_source@1": {In: map[string]bool{}, Out: map[string]bool{"out": true}},
-	"router@1":          {In: map[string]bool{"in": true}, Out: map[string]bool{"out": true, "error": true}},
-	"server@1":          {In: map[string]bool{"in": true}, Out: map[string]bool{"out": true, "error": true}},
-	"queue@1":           {In: map[string]bool{"in": true}, Out: map[string]bool{"out": true, "dead_letter": true}},
-	"worker@1":          {In: map[string]bool{"in": true}, Out: map[string]bool{"out": true, "dead_letter": true}},
-	"database@1":        {In: map[string]bool{"in": true}, Out: map[string]bool{"out": true, "error": true}},
-	"cache@1":           {In: map[string]bool{"in": true}, Out: map[string]bool{"hit": true, "miss": true, "error": true}},
-	"external@1":        {In: map[string]bool{"in": true}, Out: map[string]bool{"out": true, "error": true}},
-	"decision@1":        {In: map[string]bool{"in": true}, Out: map[string]bool{"true": true, "false": true}},
-	"sink@1":            {In: map[string]bool{"in": true}, Out: map[string]bool{}},
-}
-
-var allowedPlaygroundParamKeys = map[string]map[string]bool{
-	"workload_source@1": {"mode": true, "ratePerSec": true, "rampEndRatePerSec": true, "burstSize": true, "burstIntervalMs": true, "durationMs": true, "payloadSizeClass": true, "requestClass": true, "keySpaceSize": true},
-	"router@1":          {"strategy": true, "noHealthyPolicy": true},
-	"server@1":          {"replicas": true, "concurrencyPerReplica": true, "serviceTimeMs": true, "queueCapacity": true, "overloadPolicy": true, "quotaPerSecond": true, "timeoutMs": true, "errorRate": true},
-	"queue@1":           {"capacity": true, "fullPolicy": true, "ackTimeoutMs": true, "maxDeliveries": true, "maxInFlightLeases": true},
-	"worker@1":          {"replicas": true, "concurrency": true, "processingDelayMs": true, "errorRate": true, "retryDelayMs": true, "backoffMultiplier": true, "jitterRatio": true, "maxAttempts": true, "idempotent": true, "scaleDownDrain": true},
-	"database@1":        {"poolSize": true, "rateQuotaPerSec": true, "queueCapacity": true, "overloadPolicy": true, "readLatencyMs": true, "writeLatencyMs": true, "timeoutMs": true, "readReplicas": true, "readReplicaLagMs": true, "readDuringPrimaryOutage": true},
-	"cache@1":           {"capacity": true, "ttlMs": true, "evictionPolicy": true, "populateOnMiss": true, "lookupLatencyMs": true},
-	"external@1":        {"baselineLatencyMs": true, "errorRate": true, "timeoutMs": true, "quotaPerSecond": true},
-	"decision@1":        {"mode": true, "matchClass": true, "trueWeight": true, "delayMs": true},
-	"sink@1":            {"outcome": true},
-}
 
 var allowedFaultKinds = map[string]bool{
 	"outage":         true,
@@ -184,7 +154,7 @@ type MapPlaygroundSelectionArgs struct {
 
 type ProposePlaygroundPatchArgs struct {
 	Answer       string              `json:"answer"`
-	BaseRevision int                 `json:"baseRevision"`
+	BaseRevision *int                `json:"baseRevision"`
 	Operations   []PlaygroundPatchOp `json:"operations"`
 	Reason       string              `json:"reason"`
 }
@@ -218,8 +188,8 @@ func clampPlaygroundParamNumber(key string, val float64) float64 {
 	if val < 0 {
 		val = 0
 	}
-	if key == "ttlMs" && val < 100 {
-		val = 100
+	if key == "ttlMs" {
+		return playgroundCacheTTL.clampNumber(val)
 	}
 	if val > maxPlaygroundParamNumber {
 		return maxPlaygroundParamNumber
@@ -231,18 +201,25 @@ func validateParamMap(profileRef string, raw map[string]any) (map[string]any, er
 	if len(raw) == 0 {
 		return nil, nil
 	}
-	allowed := allowedPlaygroundParamKeys[profileRef]
+	allowed := allowedPlaygroundProfiles[profileRef].Params
 	clean := make(map[string]any, len(raw))
 	for k, v := range raw {
-		if !allowed[k] {
+		index := slices.IndexFunc(allowed, func(param playgroundParamSpec) bool { return param.Key == k })
+		if index < 0 {
 			return nil, ErrProviderInvalidOutput(fmt.Sprintf("Parameter %q is not allowed for %s.", k, profileRef))
+		}
+		spec := allowed[index]
+		if len(spec.Options) > 0 {
+			if value, ok := v.(string); !ok || !slices.Contains(spec.Options, strings.TrimSpace(value)) {
+				return nil, ErrProviderInvalidOutput(fmt.Sprintf("Parameter %q has an unsupported value for %s.", k, profileRef))
+			}
 		}
 		switch val := v.(type) {
 		case float64:
 			if math.IsNaN(val) || math.IsInf(val, 0) {
 				return nil, ErrProviderInvalidOutput(fmt.Sprintf("Parameter %q value is out of range.", k))
 			}
-			clean[k] = clampPlaygroundParamNumber(k, val)
+			clean[k] = spec.clampNumber(val)
 		case bool:
 			clean[k] = val
 		case string:
@@ -332,7 +309,7 @@ func ValidatePlaygroundScenarioGraph(raw PlaygroundScenarioGraph) (PlaygroundSce
 		if !okFrom || !okTo {
 			return PlaygroundScenarioGraph{}, ErrProviderInvalidOutput("Playground edge references an unknown node.")
 		}
-		if !allowedPlaygroundProfiles[fromProf].Out[e.From.Port] || !allowedPlaygroundProfiles[toProf].In[e.To.Port] {
+		if !slices.Contains(allowedPlaygroundProfiles[fromProf].Out, e.From.Port) || !slices.Contains(allowedPlaygroundProfiles[toProf].In, e.To.Port) {
 			return PlaygroundScenarioGraph{}, ErrProviderInvalidOutput("Playground edge references an invalid port.")
 		}
 		if e.DelayMs != nil && (*e.DelayMs < 0 || *e.DelayMs > 60_000) {
@@ -451,7 +428,7 @@ func validatePlaygroundMapping(req GenerateRequest, args MapPlaygroundSelectionA
 }
 
 func validatePlaygroundPatch(args ProposePlaygroundPatchArgs) (*ProposePlaygroundPatchResult, error) {
-	if args.BaseRevision < 0 {
+	if args.BaseRevision == nil || *args.BaseRevision < 0 {
 		return nil, ErrProviderInvalidOutput("Playground patch baseRevision must be nonnegative.")
 	}
 	if len(args.Operations) == 0 || len(args.Operations) > MaxPlaygroundOps {
@@ -598,7 +575,7 @@ func validatePlaygroundPatch(args ProposePlaygroundPatchArgs) (*ProposePlaygroun
 		}
 	}
 	return &ProposePlaygroundPatchResult{
-		BaseRevision: args.BaseRevision,
+		BaseRevision: *args.BaseRevision,
 		Operations:   args.Operations,
 		Reason:       reason,
 	}, nil
