@@ -572,6 +572,9 @@ func (s *Service) RunTurnStream(ctx context.Context, ownerID, attemptID string, 
 
 	q, ok := s.catalog.GetVersion(claim.Attempt.QuestionSlug, claim.Attempt.QuestionVersion)
 	if !ok {
+		if claim.Outcome != ClaimReplay {
+			_ = s.store.FailTurn(context.Background(), ownerID, attemptID, req.RequestID, claim.LeaseID, domain.CodeNotFound, req.TurnType == domain.TurnDebrief, s.now())
+		}
 		return domain.ErrNotFound()
 	}
 
@@ -1109,6 +1112,17 @@ func validateDebriefOutput(
 		if i < len(normalizedWeights) {
 			weight = normalizedWeights[i]
 		}
+		// Never score a rubric dimension whose assigned stage(s) were all skipped without a submitted checkpoint.
+		if dimensionStagesAllSkipped(dim.Stages, attempt.SkippedStages, checkpoints) {
+			criteria = append(criteria, domain.CriterionScore{
+				DimensionID: dim.ID,
+				Title:       dim.Title,
+				Weight:      weight,
+				Rating:      domain.RatingNotObserved,
+				Reason:      "Skipped stage — no evidence was scored for this dimension.",
+			})
+			continue
+		}
 		idx, found := rawByDim[dim.ID]
 		if !found {
 			criteria = append(criteria, domain.CriterionScore{
@@ -1233,6 +1247,28 @@ func validateDebriefOutput(
 		InputCheckpointIDs:  cpIDs,
 		CreatedAt:           now,
 	}, nil
+}
+
+func dimensionStagesAllSkipped(dimStages, skippedStages []domain.Stage, checkpoints []domain.Checkpoint) bool {
+	if len(dimStages) == 0 || len(skippedStages) == 0 {
+		return false
+	}
+	skipped := make(map[domain.Stage]bool, len(skippedStages))
+	for _, st := range skippedStages {
+		skipped[st] = true
+	}
+	observed := make(map[domain.Stage]bool, len(checkpoints))
+	for _, cp := range checkpoints {
+		if !cp.Skipped {
+			observed[cp.Stage] = true
+		}
+	}
+	for _, st := range dimStages {
+		if !skipped[st] || observed[st] {
+			return false
+		}
+	}
+	return true
 }
 
 func buildTurnContextJSON(

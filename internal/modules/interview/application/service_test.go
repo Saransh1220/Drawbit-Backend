@@ -756,6 +756,38 @@ func TestRunDebriefLoop_SingleForcedRoundWithPrepopulatedRubricAndCheckpoints(t 
 	}
 }
 
+func TestValidateDebriefOutput_ClampsSkippedStageDimensions(t *testing.T) {
+	cat := testCatalog(t)
+	wq, ok := cat.GetLatestPublished("webhook-delivery")
+	if !ok {
+		t.Fatal("webhook-delivery missing")
+	}
+	policies, err := content.LoadPolicies(cat)
+	if err != nil {
+		t.Fatal(err)
+	}
+	attempt := domain.Attempt{
+		ID: "a-skip", QuestionSlug: wq.Slug, QuestionVersion: wq.Version, RubricVersion: wq.RubricVersion,
+		CandidateLevel: domain.LevelMid, SkippedStages: []domain.Stage{domain.StageDeepDive},
+	}
+	cps := []domain.Checkpoint{{ID: "cp-hld", Stage: domain.StageHighLevelDesign, Skipped: false, SummaryText: "Fast/slow queues."}}
+	args := `{"summary":"Partial design.","criteria":[{"dimensionId":"framing_priorities","rating":"meets_target","reason":"Good.","evidenceRefs":[]},{"dimensionId":"delivery_architecture_data","rating":"meets_target","reason":"Good.","evidenceRefs":[]},{"dimensionId":"slow_destinations_recovery","rating":"meets_target","reason":"Inferred from HLD.","evidenceRefs":["cp-hld"]},{"dimensionId":"communication_tradeoffs","rating":"not_observed","reason":"Missing.","evidenceRefs":[]}],"strengths":[],"gaps":[],"tradeOffs":[],"nextTargets":[],"unavailableEvidence":[]}`
+	report, err := validateDebriefOutput(wq, attempt, policies.PolicyFor(domain.LevelMid), "req-skip", cps, args, map[string]domain.FocusRef{}, time.Now().UTC())
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	for _, c := range report.Criteria {
+		if c.DimensionID == "slow_destinations_recovery" {
+			if c.Rating != domain.RatingNotObserved || c.NumericScore != nil || len(c.EvidenceRefs) != 0 {
+				t.Fatalf("expected skipped deep_dive dimension clamped to not_observed, got %+v", c)
+			}
+		}
+	}
+	if report.EvaluatedWeight != 50 {
+		t.Fatalf("expected evaluatedWeight=50, got %d", report.EvaluatedWeight)
+	}
+}
+
 func TestBuildDebriefContextJSON_DeduplicatesLargeBoardSnapshots(t *testing.T) {
 	cat := testCatalog(t)
 	bundle, err := content.LoadPolicies(cat)

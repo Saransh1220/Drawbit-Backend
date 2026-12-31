@@ -362,6 +362,9 @@ func TestOpenRouterClientMultiRoundToolMessagesAndForcedChoice(t *testing.T) {
 	if fn["name"] != "submit_interviewer_turn" {
 		t.Fatalf("unexpected forced tool name: %+v", fn)
 	}
+	if seenBody["reasoning"] != nil {
+		t.Fatalf("expected non-reasoning OpenAI model to omit reasoning param, got %+v", seenBody["reasoning"])
+	}
 }
 
 func TestChatRequestChoosesWorkflowEndpointAndModel(t *testing.T) {

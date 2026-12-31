@@ -15,6 +15,7 @@ import (
 	auth "github.com/drawbit/backend/internal/modules/auth/interfaces"
 	"github.com/drawbit/backend/internal/modules/interview/application"
 	"github.com/drawbit/backend/internal/modules/interview/domain"
+	appErrors "github.com/drawbit/backend/pkg/errors"
 	"github.com/drawbit/backend/pkg/response"
 	"github.com/go-chi/chi/v5"
 )
@@ -274,10 +275,13 @@ func (h *Handler) createAttempt(w http.ResponseWriter, r *http.Request) {
 func (h *Handler) listAttempts(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	limit := 20
-	if raw := r.URL.Query().Get("limit"); raw != "" {
-		if n, err := strconv.Atoi(raw); err == nil && n > 0 && n <= 50 {
-			limit = n
+	if raw := strings.TrimSpace(r.URL.Query().Get("limit")); raw != "" {
+		n, err := strconv.Atoi(raw)
+		if err != nil || n < 1 || n > 50 {
+			response.Error(w, domain.ErrInvalidRequest("limit must be between 1 and 50."))
+			return
 		}
+		limit = n
 	}
 	items, err := h.service.ListAttempts(r.Context(), userIDFrom(r), limit)
 	if err != nil {
@@ -382,6 +386,9 @@ func (h *Handler) deleteAttempt(w http.ResponseWriter, r *http.Request) {
 
 func (h *Handler) streamTurn(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
+	if !h.checkLimit(w, r, "turns_stream", 30, time.Minute) {
+		return
+	}
 	var req domain.TurnRequest
 	if !decodeJSON(w, r, maxJSONBodySmall, &req) {
 		return
@@ -389,6 +396,7 @@ func (h *Handler) streamTurn(w http.ResponseWriter, r *http.Request) {
 	controller := http.NewResponseController(w)
 	_ = controller.SetWriteDeadline(time.Now().Add(65 * time.Second))
 	startedSSE := false
+	lastSeq := 0
 	err := h.service.RunTurnStream(r.Context(), userIDFrom(r), chi.URLParam(r, "id"), req, func(ev domain.StreamEvent) error {
 		data, err := json.Marshal(ev)
 		if err != nil {
@@ -398,6 +406,9 @@ func (h *Handler) streamTurn(w http.ResponseWriter, r *http.Request) {
 			startedSSE = true
 			w.Header().Set("Content-Type", "text/event-stream; charset=utf-8")
 			w.Header().Set("X-Accel-Buffering", "no")
+		}
+		if ev.Sequence > lastSeq {
+			lastSeq = ev.Sequence
 		}
 		if _, err := fmt.Fprintf(w, "id: %d\nevent: %s\ndata: %s\n\n", ev.Sequence, ev.Event, data); err != nil {
 			return err
@@ -409,13 +420,19 @@ func (h *Handler) streamTurn(w http.ResponseWriter, r *http.Request) {
 			response.Error(w, err)
 			return
 		}
+		code := "INTERVIEW_STREAM_FAILED"
+		var appErr *appErrors.AppError
+		if errors.As(err, &appErr) && appErr.Code != "" {
+			code = appErr.Code
+		}
+		failSeq := lastSeq + 1
 		failPayload, _ := json.Marshal(map[string]any{
 			"requestId": req.RequestID,
-			"sequence":  999,
-			"code":      "INTERVIEW_STREAM_FAILED",
+			"sequence":  failSeq,
+			"code":      code,
 			"message":   "Nib couldn't finish this turn. Your board is safe—try again.",
 		})
-		_, _ = fmt.Fprintf(w, "id: 999\nevent: turn.failed\ndata: %s\n\n", failPayload)
+		_, _ = fmt.Fprintf(w, "id: %d\nevent: turn.failed\ndata: %s\n\n", failSeq, failPayload)
 		_ = controller.Flush()
 	}
 }

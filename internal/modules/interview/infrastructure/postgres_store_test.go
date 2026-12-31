@@ -144,17 +144,35 @@ func TestPostgresStoreLifecycleOwnershipIdempotencyAndAtomicity(t *testing.T) {
 		t.Fatal("expected 4th active attempt to hit active limit")
 	}
 
-	// 2. Ownership isolation returns indistinguishable INTERVIEW_NOT_FOUND.
+	// 2. Ownership isolation returns indistinguishable INTERVIEW_NOT_FOUND across every operation.
 	_, err = store.GetAttempt(ctx, other, a1.ID)
 	var appErr *appErrors.AppError
 	if !errors.As(err, &appErr) || appErr.Code != domain.CodeNotFound {
 		t.Fatalf("expected INTERVIEW_NOT_FOUND for other user, got %v", err)
+	}
+	if _, _, _, _, _, err := store.GetRoomData(ctx, other, a1.ID); !errors.As(err, &appErr) || appErr.Code != domain.CodeNotFound {
+		t.Fatalf("other user GetRoomData got %v want INTERVIEW_NOT_FOUND", err)
+	}
+	if _, _, err := store.GetReport(ctx, other, a1.ID); !errors.As(err, &appErr) || appErr.Code != domain.CodeNotFound {
+		t.Fatalf("other user GetReport got %v want INTERVIEW_NOT_FOUND", err)
 	}
 	if _, _, err := store.SaveBoard(ctx, application.SaveBoardParams{
 		OwnerID: other, AttemptID: a1.ID, BaseBoardRevision: 0,
 		Scene: domain.EmptyBoardSceneJSON(), ElementCount: 0, Now: now,
 	}); err == nil {
 		t.Fatal("other user must not save owner board")
+	}
+	if _, _, err := store.ApplyAction(ctx, application.ApplyActionParams{
+		OwnerID: other, AttemptID: a1.ID, Action: domain.ActionPause, ExpectedRevision: a1.Revision, Now: now,
+	}); err == nil {
+		t.Fatal("other user must not apply actions to owner attempt")
+	}
+	if _, err := store.ClaimTurn(ctx, application.ClaimTurnParams{
+		OwnerID: other, AttemptID: a1.ID, RequestID: uuid.NewString(), TurnType: domain.TurnClarification,
+		AttemptRevision: a1.Revision, BoardRevision: 0, Stage: domain.StageBriefClarify,
+		InputText: "Peek?", Fingerprint: sha256.Sum256([]byte("peek")), Chargeable: true, MonthlyCredits: 10, Now: now,
+	}); !errors.As(err, &appErr) || appErr.Code != domain.CodeNotFound {
+		t.Fatalf("other user ClaimTurn got %v want INTERVIEW_NOT_FOUND", err)
 	}
 	if err := store.DeleteAttempt(ctx, other, a1.ID); err == nil {
 		t.Fatal("other user must not delete owner attempt")
@@ -316,6 +334,25 @@ func TestPostgresStoreLifecycleOwnershipIdempotencyAndAtomicity(t *testing.T) {
 	})
 	if err != nil || replay.Outcome != application.ClaimReplay || replay.Turn.Status != domain.TurnStatusCompleted {
 		t.Fatalf("expected committed replay at 0 credits, got err=%v outcome=%v", err, replay.Outcome)
+	}
+	// Other user cannot read back owner's committed turn by requestId or commit against it.
+	if _, _, _, err := store.GetTurnByRequestID(ctx, other, a1.ID, reqID); !errors.As(err, &appErr) || appErr.Code != domain.CodeNotFound {
+		t.Fatalf("other user GetTurnByRequestID got %v want INTERVIEW_NOT_FOUND", err)
+	}
+	if _, err := store.CommitTurn(ctx, application.CommitTurnParams{
+		OwnerID: other, AttemptID: a1.ID, RequestID: reqID, LeaseID: claim.LeaseID,
+		ExpectedRevision: committed.Attempt.Revision, Chargeable: false,
+		Output: domain.TurnOutput{Intent: "follow_up", Reply: "Hijack"}, Now: now,
+	}); err == nil {
+		t.Fatal("other user must not commit owner turn")
+	}
+	// A brand-new chargeable turn at 0 credits must fail cleanly with AI_CREDITS_EXHAUSTED.
+	if _, err := store.ClaimTurn(ctx, application.ClaimTurnParams{
+		OwnerID: owner, AttemptID: a1.ID, RequestID: uuid.NewString(), TurnType: domain.TurnFollowUp,
+		AttemptRevision: committed.Attempt.Revision, BoardRevision: laterBoard.BoardRevision, Stage: domain.StageHighLevelDesign,
+		InputText: "Exhausted?", Fingerprint: sha256.Sum256([]byte("exhausted")), Chargeable: true, MonthlyCredits: 10, Now: now,
+	}); err == nil {
+		t.Fatal("expected exhausted credits rejection on new chargeable turn")
 	}
 
 	// 5. Finishing invalidates an in-flight turn so stale worker cannot commit.
@@ -604,7 +641,7 @@ func TestPostgresCatalogProgressHeartbeatAndSecurity(t *testing.T) {
 		t.Fatalf("unexpected progress dashboard: err=%v dash=%+v", err, dash.Summary)
 	}
 
-	// Expired pending turn lease is swept without debiting credits.
+	// Expired pending turn lease is swept without debiting credits and clears lease_id + AI receipt.
 	staleReq := uuid.NewString()
 	staleFP := sha256.Sum256([]byte("stale-lease"))
 	if _, err := store.ClaimTurn(ctx, application.ClaimTurnParams{
@@ -621,6 +658,34 @@ func TestPostgresCatalogProgressHeartbeatAndSecurity(t *testing.T) {
 	var creditsAfter int
 	if err := pool.QueryRow(ctx, `SELECT ai_credits_remaining FROM users WHERE id = $1`, owner).Scan(&creditsAfter); err != nil || creditsAfter != 5 {
 		t.Fatalf("expired lease sweep must not charge credits: got %d err=%v", creditsAfter, err)
+	}
+	var aiState string
+	if err := pool.QueryRow(ctx, `SELECT state FROM ai_generation_requests WHERE user_id = $1 AND request_id = $2`, owner, staleReq).Scan(&aiState); err != nil || aiState != "failed" {
+		t.Fatalf("expected swept AI receipt state=failed, got %q err=%v", aiState, err)
+	}
+	var leaseID *string
+	if err := pool.QueryRow(ctx, `SELECT lease_id FROM interview_turns WHERE attempt_id = $1 AND request_id = $2`, att.ID, staleReq).Scan(&leaseID); err != nil || leaseID != nil {
+		t.Fatalf("expected swept turn lease_id=NULL, got %v err=%v", leaseID, err)
+	}
+
+	// ClaimTurn expiring a different stale pending turn also fails its AI receipt cleanly.
+	staleReq2 := uuid.NewString()
+	if _, err := store.ClaimTurn(ctx, application.ClaimTurnParams{
+		OwnerID: owner, AttemptID: att.ID, RequestID: staleReq2, TurnType: domain.TurnClarification,
+		AttemptRevision: att.Revision, BoardRevision: 0, Stage: domain.StageBriefClarify,
+		InputText: "abandoned", Fingerprint: sha256.Sum256([]byte("stale-2")), Chargeable: true, MonthlyCredits: 10, Now: now,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.ClaimTurn(ctx, application.ClaimTurnParams{
+		OwnerID: owner, AttemptID: att.ID, RequestID: uuid.NewString(), TurnType: domain.TurnClarification,
+		AttemptRevision: att.Revision, BoardRevision: 0, Stage: domain.StageBriefClarify,
+		InputText: "replacement", Fingerprint: sha256.Sum256([]byte("fresh-3")), Chargeable: true, MonthlyCredits: 10, Now: now.Add(2 * time.Minute),
+	}); err != nil {
+		t.Fatalf("replacement claim after expired turn failed: %v", err)
+	}
+	if err := pool.QueryRow(ctx, `SELECT state FROM ai_generation_requests WHERE user_id = $1 AND request_id = $2`, owner, staleReq2).Scan(&aiState); err != nil || aiState != "failed" {
+		t.Fatalf("expected ClaimTurn-swept AI receipt state=failed, got %q err=%v", aiState, err)
 	}
 }
 

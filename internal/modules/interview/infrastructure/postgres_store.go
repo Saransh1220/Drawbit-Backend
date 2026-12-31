@@ -901,23 +901,26 @@ func (s *PostgresStore) ClaimTurn(ctx context.Context, p application.ClaimTurnPa
 		}
 
 		// 5. Expire any abandoned stale pending turn on this attempt; reject if another active turn is running.
-		var activePendingID string
+		var activePendingID, activePendingReqID string
 		var activeLease *time.Time
 		err = tx.QueryRow(ctx, `
-			SELECT id, lease_expires_at
+			SELECT id, request_id, lease_expires_at
 			FROM interview_turns
-			WHERE attempt_id = $1 AND status = 'pending' AND request_id <> $2
+			WHERE attempt_id = $1 AND owner_id = $2 AND status = 'pending' AND request_id <> $3
 			FOR UPDATE
-		`, p.AttemptID, p.RequestID).Scan(&activePendingID, &activeLease)
+		`, p.AttemptID, p.OwnerID, p.RequestID).Scan(&activePendingID, &activePendingReqID, &activeLease)
 		if err == nil {
 			if activeLease != nil && activeLease.After(p.Now) {
 				return domain.ErrRequestInProgress()
 			}
 			if _, err := tx.Exec(ctx, `
 				UPDATE interview_turns
-				SET status = 'failed', error_code = 'INTERVIEW_LEASE_EXPIRED', lease_expires_at = NULL, updated_at = $2
-				WHERE id = $1
-			`, activePendingID, p.Now); err != nil {
+				SET status = 'failed', error_code = 'INTERVIEW_LEASE_EXPIRED', lease_expires_at = NULL, lease_id = NULL, updated_at = $2
+				WHERE id = $1 AND owner_id = $3
+			`, activePendingID, p.Now, p.OwnerID); err != nil {
+				return err
+			}
+			if err := s.aiStore.FailInTx(ctx, tx, p.OwnerID, activePendingReqID, "INTERVIEW_LEASE_EXPIRED", p.Now); err != nil {
 				return err
 			}
 		} else if !errors.Is(err, pgx.ErrNoRows) {
@@ -961,7 +964,13 @@ func (s *PostgresStore) ClaimTurn(ctx context.Context, p application.ClaimTurnPa
 
 		// For debrief retries, mark report_status back to pending while claiming.
 		if p.TurnType == domain.TurnDebrief && attempt.ReportStatus == domain.ReportFailed {
-			_, _ = tx.Exec(ctx, `UPDATE interview_attempts SET report_status = 'pending', updated_at = $2 WHERE id = $1`, attempt.ID, p.Now)
+			if _, err := tx.Exec(ctx, `
+				UPDATE interview_attempts
+				SET report_status = 'pending', updated_at = $2
+				WHERE id = $1 AND owner_id = $3
+			`, attempt.ID, p.Now, p.OwnerID); err != nil {
+				return err
+			}
 			attempt.ReportStatus = domain.ReportPending
 		}
 

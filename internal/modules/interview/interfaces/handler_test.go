@@ -411,9 +411,29 @@ func TestInterviewHTTPVerticalSliceEndToEnd(t *testing.T) {
 	}
 	id := created.Data.Attempt.ID
 
-	// Owner-scoped isolation check.
+	// Owner-scoped isolation check across every attempt child route.
 	if w := doJSON(r, "GET", "/interview/attempts/"+id, "other-2", nil); w.Code != http.StatusNotFound {
 		t.Fatalf("other user read = %d want 404", w.Code)
+	}
+	if w := doJSON(r, "PUT", "/interview/attempts/"+id+"/board", "other-2", map[string]any{
+		"baseBoardRevision": 0,
+		"scene":             json.RawMessage(`{"version":1,"elements":[],"notes":[]}`),
+	}); w.Code != http.StatusNotFound {
+		t.Fatalf("other user board save = %d want 404", w.Code)
+	}
+	if w := doJSON(r, "POST", "/interview/attempts/"+id+"/actions", "other-2", map[string]any{"action": "pause", "expectedRevision": 1}); w.Code != http.StatusNotFound {
+		t.Fatalf("other user action = %d want 404", w.Code)
+	}
+	if w := doJSON(r, "POST", "/interview/attempts/"+id+"/turns/stream", "other-2", map[string]any{
+		"requestId": uuid.NewString(), "turnType": "clarification", "attemptRevision": 1, "boardRevision": 0, "text": "Steal?",
+	}); w.Code != http.StatusNotFound {
+		t.Fatalf("other user turn stream = %d want 404", w.Code)
+	}
+	if w := doJSON(r, "GET", "/interview/attempts/"+id+"/report", "other-2", nil); w.Code != http.StatusNotFound {
+		t.Fatalf("other user report = %d want 404", w.Code)
+	}
+	if w := doJSON(r, "DELETE", "/interview/attempts/"+id, "other-2", nil); w.Code != http.StatusNotFound {
+		t.Fatalf("other user delete = %d want 404", w.Code)
 	}
 
 	// List attempts & read room.
@@ -448,9 +468,12 @@ func TestInterviewHTTPVerticalSliceEndToEnd(t *testing.T) {
 		t.Fatalf("stream checkpoint = %d body=%s", w.Code, w.Body.String())
 	}
 
-	// Readback turn by requestId.
+	// Readback turn by requestId (owner succeeds, other user gets 404).
 	if w := doJSON(r, "GET", "/interview/attempts/"+id+"/turns/"+turnReqID, "owner-1", nil); w.Code != http.StatusOK {
 		t.Fatalf("get turn = %d", w.Code)
+	}
+	if w := doJSON(r, "GET", "/interview/attempts/"+id+"/turns/"+turnReqID, "other-2", nil); w.Code != http.StatusNotFound {
+		t.Fatalf("other user get turn = %d want 404", w.Code)
 	}
 
 	// Finish and generate debrief.
@@ -472,12 +495,33 @@ func TestInterviewHTTPVerticalSliceEndToEnd(t *testing.T) {
 		t.Fatalf("delete attempt = %d", w.Code)
 	}
 
-	// Disabled feature returns 503 on create.
-	disabled, _ := makeRouter(false)
+	// Disabled feature returns 503 on create and new turns while keeping owner read/board/delete available.
+	disabled, disabledStore := makeRouter(false)
 	if w := doJSON(disabled, "POST", "/interview/attempts", "owner-1", map[string]any{
 		"questionSlug": "webhook-delivery", "clientStartId": uuid.NewString(), "mode": "guided",
 	}); w.Code != http.StatusServiceUnavailable {
 		t.Fatalf("disabled create = %d want 503", w.Code)
+	}
+	existing, _, _ := disabledStore.CreateAttempt(context.Background(), application.CreateAttemptParams{
+		OwnerID: "owner-1", ClientStartID: uuid.NewString(), Mode: domain.ModeGuided,
+		QuestionSlug: "webhook-delivery", QuestionVersion: 1, PolicyVersion: 1, RubricVersion: 1,
+		ConstraintID: "slow_merchant_destination", Now: time.Now().UTC(),
+	})
+	if w := doJSON(disabled, "GET", "/interview/attempts/"+existing.ID, "owner-1", nil); w.Code != http.StatusOK {
+		t.Fatalf("disabled read = %d want 200", w.Code)
+	}
+	if w := doJSON(disabled, "PUT", "/interview/attempts/"+existing.ID+"/board", "owner-1", map[string]any{
+		"baseBoardRevision": 0, "scene": json.RawMessage(`{"version":1,"elements":[],"notes":[]}`),
+	}); w.Code != http.StatusOK {
+		t.Fatalf("disabled board save = %d want 200", w.Code)
+	}
+	if w := doJSON(disabled, "POST", "/interview/attempts/"+existing.ID+"/turns/stream", "owner-1", map[string]any{
+		"requestId": uuid.NewString(), "turnType": "clarification", "attemptRevision": 1, "boardRevision": 1, "text": "Blocked?",
+	}); w.Code != http.StatusServiceUnavailable {
+		t.Fatalf("disabled turn stream = %d want 503", w.Code)
+	}
+	if w := doJSON(disabled, "DELETE", "/interview/attempts/"+existing.ID, "owner-1", nil); w.Code != http.StatusNoContent {
+		t.Fatalf("disabled delete = %d want 204", w.Code)
 	}
 }
 
@@ -508,10 +552,25 @@ func TestInterviewCatalogProgressBookmarkAndValidation(t *testing.T) {
 		"/interview/questions?limit=999",
 		"/interview/questions/webhook-delivery?version=abc",
 		"/interview/questions?search=" + strings.Repeat("a", 101),
+		"/interview/attempts?limit=abc",
+		"/interview/attempts?limit=0",
+		"/interview/attempts?limit=99",
 	} {
 		if w := doJSON(r, "GET", bad, "owner-1", nil); w.Code != http.StatusBadRequest {
 			t.Fatalf("expected 400 for %s, got %d body=%s", bad, w.Code, w.Body.String())
 		}
+	}
+
+	// Rate limit check on POST /interview/attempts/{id}/turns/stream (30/min).
+	for i := 0; i < 30; i++ {
+		_ = doJSON(r, "POST", "/interview/attempts/nonexistent/turns/stream", "stream-burst-user", map[string]any{
+			"requestId": uuid.NewString(), "turnType": "clarification", "attemptRevision": 1, "boardRevision": 0, "text": "Ping",
+		})
+	}
+	if w := doJSON(r, "POST", "/interview/attempts/nonexistent/turns/stream", "stream-burst-user", map[string]any{
+		"requestId": uuid.NewString(), "turnType": "clarification", "attemptRevision": 1, "boardRevision": 0, "text": "Ping",
+	}); w.Code != http.StatusTooManyRequests {
+		t.Fatalf("expected 429 on 31st streamTurn, got %d", w.Code)
 	}
 
 	// Rate limit check on POST /interview/attempts (10/min).

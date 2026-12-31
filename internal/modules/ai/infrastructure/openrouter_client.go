@@ -292,7 +292,7 @@ func (c *OpenRouterClient) request(ctx context.Context, req domain.ProviderReque
 		}
 	} else {
 		payload.MaxTokens = req.MaxTokens
-		if !c.reasoningEnabled {
+		if !c.reasoningEnabled && !omitsOpenRouterReasoningParam(model) {
 			// Prevent thinking-capable models from spending latency and output budget on hidden reasoning.
 			payload.Reasoning = map[string]any{"enabled": false, "exclude": true}
 		}
@@ -433,6 +433,14 @@ func (c *OpenRouterClient) request(ctx context.Context, req domain.ProviderReque
 		FinishReason: choice.FinishReason,
 		StatusCode:   resp.StatusCode,
 	}, nil
+}
+
+// omitsOpenRouterReasoningParam returns true for non-reasoning OpenAI models
+// that OpenRouter rejects during provider.require_parameters filtering if
+// a reasoning object is included in the request body.
+func omitsOpenRouterReasoningParam(model string) bool {
+	m := strings.ToLower(strings.TrimSpace(model))
+	return strings.HasPrefix(m, "openai/gpt-4") || strings.HasPrefix(m, "openai/gpt-3.5")
 }
 
 // classifyUpstreamErrorReason returns a bounded allowlisted diagnostic tag for backend logs

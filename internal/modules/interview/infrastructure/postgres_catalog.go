@@ -938,20 +938,24 @@ func (s *PostgresStore) SweepExpiredLeases(ctx context.Context, now time.Time, b
 		}
 
 		for _, r := range expired {
-			_ = s.aiStore.FailInTx(ctx, tx, r.ownerID, r.requestID, "INTERVIEW_LEASE_EXPIRED", now.UTC())
+			if err := s.aiStore.FailInTx(ctx, tx, r.ownerID, r.requestID, "INTERVIEW_LEASE_EXPIRED", now.UTC()); err != nil {
+				return err
+			}
 			if _, err := tx.Exec(ctx, `
 				UPDATE interview_turns
-				SET status = 'failed', error_code = 'INTERVIEW_LEASE_EXPIRED', lease_expires_at = NULL, updated_at = $2
-				WHERE id = $1
-			`, r.id, now.UTC()); err != nil {
+				SET status = 'failed', error_code = 'INTERVIEW_LEASE_EXPIRED', lease_expires_at = NULL, lease_id = NULL, updated_at = $2
+				WHERE id = $1 AND owner_id = $3
+			`, r.id, now.UTC(), r.ownerID); err != nil {
 				return err
 			}
 			if r.turnType == string(domain.TurnDebrief) {
-				_, _ = tx.Exec(ctx, `
+				if _, err := tx.Exec(ctx, `
 					UPDATE interview_attempts
 					SET report_status = 'failed', updated_at = $2
-					WHERE id = $1 AND status = 'finalizing' AND report_status = 'pending'
-				`, r.attemptID, now.UTC())
+					WHERE id = $1 AND owner_id = $3 AND status = 'finalizing' AND report_status = 'pending'
+				`, r.attemptID, now.UTC(), r.ownerID); err != nil {
+					return err
+				}
 			}
 			swept++
 		}
